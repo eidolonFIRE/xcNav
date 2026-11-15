@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 /// Wind at one altitude. Components are the direction the wind blows toward.
 typedef WindVector = ({double east, double north});
@@ -11,6 +12,14 @@ const double windBandHeight = 152.4;
 
 /// Wind table entries older than this are dropped.
 const Duration windTableMaxAge = Duration(hours: 3);
+
+/// Wind table entries older than this aren't used for the wind indicator or the glide range. Morning and evening
+/// (when paramotors fly) the low winds change fastest, so anything older is a guess.
+const Duration windTableUseAge = Duration(minutes: 30);
+
+/// How far the pilot can move up or down from the last clean turn before the wind indicator shows the wind table
+/// (meters). 250 ft: half a band.
+const double windTableTakeover = 76.2;
 
 class CircleFit {
   final double cx;
@@ -407,6 +416,30 @@ class WindTable {
 
   void clear() => bands.clear();
 
+  /// Copy holding only the bands updated within [maxAge].
+  WindTable fresh(int nowMs, {Duration maxAge = windTableUseAge}) {
+    final table = WindTable();
+    bands.forEach((k, b) {
+      if (nowMs - b.updated <= maxAge.inMilliseconds) table.bands[k] = b;
+    });
+    return table;
+  }
+
+  /// Wind at [alt] (meters MSL), only where it was measured: in the band at [alt] or the one next to it.
+  WindVector? measuredWindAt(double alt) {
+    final band = bandFor(alt);
+    if (!bands.keys.any((k) => (k - band).abs() <= 1)) return null;
+    return windAt(alt);
+  }
+
+  /// Airspeed (m/s) of the band nearest [alt] (meters MSL). Null when empty.
+  double? airspeedAt(double alt) {
+    if (bands.isEmpty) return null;
+    final band = bandFor(alt);
+    final nearest = bands.keys.reduce((a, b) => (a - band).abs() <= (b - band).abs() ? a : b);
+    return bands[nearest]!.airspeed;
+  }
+
   /// Wind at [alt] (meters MSL). Interpolated between bands, and held constant above the top band and below the
   /// bottom one.
   WindVector? windAt(double alt) {
@@ -432,6 +465,60 @@ class WindTable {
     final table = WindTable();
     json.forEach((k, v) => table.bands[int.parse(k)] = WindBand.fromJson(v as Map<String, dynamic>));
     return table;
+  }
+}
+
+/// Wind sampled every [step] meters of altitude, for work that looks the wind up many times (the glide range).
+///
+/// Plain typed data, so it can be sent to a background isolate.
+class WindProfile {
+  /// Meters MSL of the first sample
+  final double bottom;
+
+  /// Meters between samples
+  final double step;
+
+  /// m/s, toward
+  final Float64List east;
+  final Float64List north;
+
+  WindProfile({required this.bottom, required this.step, required this.east, required this.north})
+      : assert(east.isNotEmpty && east.length == north.length);
+
+  /// Sample [windAt] from [bottom] to [top] (meters MSL).
+  factory WindProfile.sample(WindVector Function(double alt) windAt,
+      {required double bottom, required double top, double step = 15}) {
+    final n = max(1, ((top - bottom) / step).ceil() + 1);
+    final profile = WindProfile(bottom: bottom, step: step, east: Float64List(n), north: Float64List(n));
+    for (int i = 0; i < n; i++) {
+      final w = windAt(bottom + i * step);
+      profile.east[i] = w.east;
+      profile.north[i] = w.north;
+    }
+    return profile;
+  }
+
+  int get length => east.length;
+
+  /// Meters MSL of sample [level]
+  double altOf(int level) => bottom + level * step;
+
+  /// Nearest sample to [alt] (meters MSL). Held at the ends.
+  int levelFor(double alt) => ((alt - bottom) / step).round().clamp(0, length - 1);
+
+  /// Wind at [alt], from the nearest sample
+  WindVector at(double alt) {
+    final level = levelFor(alt);
+    return (east: east[level], north: north[level]);
+  }
+
+  /// Strongest wind (m/s) anywhere in the profile
+  double get maxSpeed {
+    double best = 0;
+    for (int i = 0; i < length; i++) {
+      best = max(best, sqrt(east[i] * east[i] + north[i] * north[i]));
+    }
+    return best;
   }
 }
 

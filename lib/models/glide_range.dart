@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:xcnav/dem_service.dart' show demZoomLevels;
+import 'package:xcnav/models/wind_table.dart' show WindProfile;
 
 /// Ground elevation (meters MSL) at [latlng], sampled from DEM tiles at [zoom]. Null when not loaded yet.
 typedef GroundSampler = double? Function(LatLng latlng, int zoom);
@@ -94,15 +95,27 @@ class GlideRangeParams {
 
   final GlideWind? wind;
 
-  const GlideRangeParams({required this.alt, required this.glideRatio, required this.margin, this.wind});
+  /// Wind by altitude (from the wind table). Replaces [wind]'s wind when set; [wind]'s airspeed is still used.
+  final WindProfile? windProfile;
 
-  /// Glide ratio over the ground flying toward [bearing] (radians). 0 when the wind won't allow any progress.
-  double groundGlideRatio(double bearing) {
+  const GlideRangeParams(
+      {required this.alt, required this.glideRatio, required this.margin, this.wind, this.windProfile});
+
+  /// Glide ratio over the ground flying toward [bearing] (radians), at [alt] (meters MSL) with a [windProfile].
+  /// 0 when the wind won't allow any progress.
+  double groundGlideRatio(double bearing, {double? alt}) {
     final w = wind;
     if (w == null || w.airspeed <= 0) return glideRatio;
-    final rel = bearing - w.windHdg;
-    final along = w.windSpd * cos(rel);
-    final cross = w.windSpd * sin(rel);
+    var windSpd = w.windSpd, windHdg = w.windHdg;
+    final profile = windProfile;
+    if (profile != null && alt != null) {
+      final v = profile.at(alt);
+      windSpd = sqrt(v.east * v.east + v.north * v.north);
+      windHdg = atan2(v.east, v.north);
+    }
+    final rel = bearing - windHdg;
+    final along = windSpd * cos(rel);
+    final cross = windSpd * sin(rel);
     if (cross.abs() >= w.airspeed) return 0;
     final groundSpeed = sqrt(w.airspeed * w.airspeed - cross * cross) + along;
     if (groundSpeed <= 0) return 0;
@@ -113,7 +126,7 @@ class GlideRangeParams {
   double get maxGroundGlideRatio {
     final w = wind;
     if (w == null || w.airspeed <= 0) return glideRatio;
-    return glideRatio * (w.airspeed + w.windSpd) / w.airspeed;
+    return glideRatio * (w.airspeed + max(w.windSpd, windProfile?.maxSpeed ?? 0)) / w.airspeed;
   }
 
   /// First guess for how far the grid should reach, given [agl] (meters) at the pilot.
@@ -266,15 +279,24 @@ GlideRange solveGlideRange(GlideGrid grid, GlideRangeParams params) {
   final margin = params.margin;
 
   // Per usable move: row/col step, altitude lost, and for knight moves the two cells passed over on the way.
-  // Moves the wind won't allow are dropped.
+  // Moves the wind won't allow are dropped. With a wind profile, altitude lost is per profile level
+  // (moveLoss[k * levels + level]), infinite where the wind there won't allow the move.
+  final profile = params.windProfile;
+  final levels = profile?.length ?? 1;
   final moveDr = <int>[], moveDc = <int>[], moveA = <int>[], moveB = <int>[];
   final moveLoss = <double>[];
   for (final (dr, dc) in _moves) {
-    final ratio = params.groundGlideRatio(atan2(dc.toDouble(), -dr.toDouble()));
-    if (ratio <= 0) continue;
+    final bearing = atan2(dc.toDouble(), -dr.toDouble());
+    final ratios = [
+      for (int level = 0; level < levels; level++)
+        params.groundGlideRatio(bearing, alt: profile?.altOf(level))
+    ];
+    if (ratios.every((ratio) => ratio <= 0)) continue;
     moveDr.add(dr);
     moveDc.add(dc);
-    moveLoss.add(grid.cellSize * sqrt(dr * dr + dc * dc) / ratio);
+    for (final ratio in ratios) {
+      moveLoss.add(ratio <= 0 ? double.infinity : grid.cellSize * sqrt(dr * dr + dc * dc) / ratio);
+    }
     if (dr.abs() == 2) {
       moveA.add(dr.sign * n);
       moveB.add(dr.sign * n + dc);
@@ -316,15 +338,18 @@ GlideRange solveGlideRange(GlideGrid grid, GlideRangeParams params) {
     done[index] = 1;
     final row = index ~/ n;
     final col = index % n;
+    // Wind about halfway down a one-cell move
+    final level = profile == null ? 0 : profile.levelFor(alt - grid.cellSize / (2 * params.glideRatio));
 
-    for (int k = 0; k < moveLoss.length; k++) {
+    for (int k = 0; k < moveDr.length; k++) {
       final r = row + moveDr[k];
       final c = col + moveDc[k];
       if (r < 0 || r >= n || c < 0 || c >= n) continue;
       final target = r * n + c;
       if (done[target] == 1) continue;
 
-      final loss = moveLoss[k];
+      final loss = moveLoss[k * levels + level];
+      if (loss.isInfinite) continue;
       final arrive = alt - loss;
       if (arrive <= best[target]) continue;
 

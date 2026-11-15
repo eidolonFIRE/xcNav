@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:sensors_plus/sensors_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/audio_cue_service.dart';
 import 'package:xcnav/dem_service.dart';
 import 'package:xcnav/models/acro.dart';
@@ -15,6 +13,7 @@ import 'package:xcnav/models/waypoint.dart';
 import 'package:xcnav/models/wind_table.dart';
 import 'package:xcnav/providers/active_plan.dart';
 import 'package:xcnav/providers/wind.dart';
+import 'package:xcnav/services/wind_table_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/tts_service.dart';
 import 'package:xcnav/units.dart';
@@ -39,15 +38,17 @@ enum AcroGroundRef {
 
 /// Acro mode: wind table, acro runs and the learned descent rate, and reserve landing predictions.
 ///
-/// Fed every GPS fix while acro mode is on.
+/// Fed every GPS fix while acro mode is on. Feeds the wind table then (it records outside acro mode too).
 class AcroService with ChangeNotifier {
-  WindTable table = WindTable();
-  final QuarterTurnWindFitter fitter = QuarterTurnWindFitter();
+  final WindTableService winds;
   final AcroRunDetector runDetector = AcroRunDetector();
 
+  WindTable get table => winds.table;
+  QuarterTurnWindFitter get fitter => winds.fitter;
+
   /// Why the wind table isn't recording right now. Null while recording.
-  String? tableGate = "No GPS yet";
-  WindEstimate? lastEstimate;
+  String? get tableGate => winds.gate;
+  WindEstimate? get lastEstimate => winds.lastEstimate;
   AcroRun? lastRun;
   ReservePrediction? prediction;
   Waypoint? acroWaypoint;
@@ -60,11 +61,10 @@ class AcroService with ChangeNotifier {
   double? height;
 
   final GroundAt groundAt;
-  AcroService({this.groundAt = _sampleGround});
+  AcroService({this.groundAt = _sampleGround, WindTableService? winds}) : winds = winds ?? WindTableService();
 
   int _lastGTime = 0;
   int _lastRotationTime = 0;
-  bool _loaded = false;
 
   /// Rotation rate (degrees per second, any axis), averaged every 100 ms. Only the last few seconds are kept.
   final List<TimestampValue<double>> rotationRecord = [];
@@ -101,36 +101,7 @@ class AcroService with ChangeNotifier {
     _gyroX = _gyroY = _gyroZ = 0;
   }
 
-  Timer? _saveTimer;
-  // Changed with the band height (100 ft -> 500 ft) so old band numbers are not misread
-  static const _prefsKey = "acro.windTable500";
-
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
-      if (raw != null) {
-        final loaded = WindTable.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-        // Keep anything recorded before the load finished
-        loaded.bands.addAll(table.bands);
-        table = loaded;
-        table.expire(DateTime.now().millisecondsSinceEpoch);
-        notifyListeners();
-      }
-    } catch (err, trace) {
-      debugPrint("Failed to load wind table: $err\n$trace");
-    }
-  }
-
-  void _scheduleSave() {
-    _saveTimer ??= Timer(const Duration(seconds: 10), () async {
-      _saveTimer = null;
-      final prefs = await SharedPreferences.getInstance();
-      prefs.setString(_prefsKey, jsonEncode(table.toJson()));
-    });
-  }
+  Future<void> load() => winds.load();
 
   bool _hadAcroWaypoint = false;
 
@@ -153,10 +124,7 @@ class AcroService with ChangeNotifier {
   }
 
   void clearTable() {
-    table.clear();
-    fitter.clear();
-    lastEstimate = null;
-    _scheduleSave();
+    winds.clear();
     notifyListeners();
   }
 
@@ -226,11 +194,8 @@ class AcroService with ChangeNotifier {
     height = groundRef == null ? null : geo.alt - groundRef!;
 
     // --- G-load and rotation, new samples in time order
-    double? maxG, minG, maxRotation;
-    for (int i = gForce.length - 1; i >= 0 && gForce[i].time > now - 2000; i--) {
-      maxG = max(maxG ?? 0, gForce[i].value);
-      minG = min(minG ?? double.infinity, gForce[i].value);
-    }
+    final (:minG, :maxG) = recentG(gForce, now);
+    double? maxRotation;
     for (int i = rotation.length - 1; i >= 0 && rotation[i].time > now - 2000; i--) {
       maxRotation = max(maxRotation ?? 0, rotation[i].value);
     }
@@ -251,19 +216,7 @@ class AcroService with ChangeNotifier {
     }
 
     // --- Wind table
-    tableGate =
-        windTableGate(height: height, acroRun: runDetector.running, minG: minG, maxG: maxG, maxRotation: maxRotation);
-    if (tableGate == null) {
-      final est = fitter.add(time: now, alt: geo.alt, hdg: geo.hdg, spd: geo.spd);
-      if (est != null) {
-        table.add(est);
-        lastEstimate = est;
-        _scheduleSave();
-      }
-    } else {
-      fitter.reset();
-    }
-    if (table.expire(now)) _scheduleSave();
+    winds.record(geo, height: height, acroRun: runDetector.running, minG: minG, maxG: maxG, maxRotation: maxRotation);
 
     // --- Acro runs
     runDetector.addAlt(now, geo.alt);
@@ -290,4 +243,4 @@ class AcroService with ChangeNotifier {
   }
 }
 
-final acroService = AcroService();
+final acroService = AcroService(winds: windTableService);

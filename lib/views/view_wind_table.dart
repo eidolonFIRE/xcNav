@@ -112,7 +112,9 @@ class _ViewWindTableState extends State<ViewWindTable> {
         for (final key in keys)
           () {
             final band = acro.table.bands[key]!;
-            final style = TextStyle(color: key == current ? Colors.amber : null);
+            // Grey: too old for the wind indicator and glide range
+            final stale = DateTime.now().millisecondsSinceEpoch - band.updated > windTableUseAge.inMilliseconds;
+            final style = TextStyle(color: key == current ? Colors.amber : (stale ? Colors.grey : null));
             return TableRow(children: [
               Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(_range(key), style: style)),
               Row(children: [

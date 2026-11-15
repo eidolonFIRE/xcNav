@@ -39,6 +39,7 @@ import 'package:xcnav/providers/client.dart';
 import 'package:xcnav/providers/group.dart';
 import 'package:xcnav/providers/profile.dart';
 import 'package:xcnav/services/acro_service.dart';
+import 'package:xcnav/services/wind_table_service.dart';
 import 'package:xcnav/services/ble_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/providers/wind.dart';
@@ -657,6 +658,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
               gForce: gForceRecord, launchAlt: inFlight ? launchGeo?.alt : null, inFlight: inFlight);
         } else {
           acroService.stopGyro();
+          if (inFlight) windTableService.handleGeo(geo!, gForce: gForceRecord, launchAlt: launchGeo?.alt);
         }
 
         // Update ADSB
