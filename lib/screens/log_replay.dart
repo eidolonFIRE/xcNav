@@ -21,6 +21,8 @@ import 'package:xcnav/map_service.dart';
 import 'package:xcnav/models/flight_log.dart';
 import 'package:xcnav/models/fuel_report.dart';
 import 'package:xcnav/models/log_view.dart';
+import 'package:xcnav/models/acro_log.dart';
+import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/units.dart';
 import 'package:xcnav/util.dart';
 import 'package:xcnav/widgets/elevation_replay.dart';
@@ -128,6 +130,18 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
     windowHeight = MediaQuery.of(context).size.height;
     if (mainDividerPosition < 0) {
       mainDividerPosition = (windowHeight - 80) * 0.5;
+      // Shrink the map so the whole summary shows without scrolling
+      if (logLoaded) {
+        final media = MediaQuery.of(context);
+        final spare = windowHeight -
+            media.padding.top -
+            media.padding.bottom -
+            kToolbarHeight -
+            30 - // divider handle
+            72 - // tab bar (icon and text tabs)
+            LogSummary.heightFor(log, media.textScaler);
+        mainDividerPosition = max(80, min(mainDividerPosition, spare));
+      }
     }
     super.didChangeDependencies();
   }
@@ -675,7 +689,7 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
                         )),
 
                     // --- G-force event pages
-                    (log.gForceEvents.isEmpty)
+                    (log.gForceEvents.isEmpty && acroLogStats(log, hardDeck: settingsMgr.acroHardDeck.value).count == 0)
                         ? Center(child: Text("empty_list".tr()))
                         : Padding(
                             padding: const EdgeInsets.all(8.0),
@@ -684,6 +698,12 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
                               onPageChanged: (index) {
                                 setState(() {
                                   logView.timeRange = log.gForceEvents[index].timeRange;
+                                  setChartTransform(logView.timeRange);
+                                });
+                              },
+                              onAcroRunSelected: (run) {
+                                setState(() {
+                                  logView.timeRange = acroRunRange(run);
                                   setChartTransform(logView.timeRange);
                                 });
                               },
