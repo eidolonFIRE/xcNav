@@ -240,6 +240,7 @@ class SettingsMgr {
   late final SettingConfig<double> altimeterVsiThresh;
   late final SettingConfig<double> varioAverageSeconds;
   late final SettingConfig<bool> mapControlsRightSide;
+  late final SettingConfig<double> waypointTapRadius; // Fork
   late final SettingConfig<bool> showPilotNames;
   late final SettingConfig<bool> hideWeatherObservations;
   // late final SettingConfig<bool> showWeatherOverlay;
@@ -381,6 +382,11 @@ class SettingsMgr {
         icon: const Icon(Icons.av_timer),
         description: "Elevation view's climb rate is averaged over this long. Longer is steadier but slower to react.",
         setter: (value) => value.clamp(1.0, 30.0));
+    waypointTapRadius = SettingConfig(this, prefs, "UI", "waypointTapRadius", 8.0,
+        title: "Waypoint Tap Reach (mm)",
+        icon: const Icon(Icons.touch_app),
+        description: "A tap this close to a waypoint pin picks it, even inside an airspace. Bigger is easier with gloves.",
+        setter: (value) => value.clamp(0.0, 20.0));
     mapControlsRightSide = SettingConfig(this, prefs, "UI", "mapControlsRightSide", false,
         title: "right_hand_ui",
         description: "Move map control buttons to the right side.",

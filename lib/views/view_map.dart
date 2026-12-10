@@ -33,6 +33,7 @@ import 'package:xcnav/views/map/map_status_column.dart';
 import 'package:xcnav/views/map/map_view_controls.dart';
 import 'package:xcnav/views/map/flight_timer.dart';
 import 'package:xcnav/views/map/link_status_icon.dart';
+import 'package:xcnav/views/map/waypoint_tap.dart';
 import 'package:xcnav/views/map/edit_toolbar.dart';
 
 // dialogs
@@ -271,6 +272,15 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
       // Add point to measurement
       measurementEditor.add(measurementPoints, latlng);
     } else {
+      // Fork: a near miss on a waypoint picks it before the airspace under it (gloves)
+      final nearWp = hideWaypoints
+          ? null
+          : waypointNearMapTap(plan.waypoints.values.where((e) => e.id != editingWp), latlng, mapController.camera,
+              radiusMm: settingsMgr.waypointTapRadius.value);
+      if (nearWp != null) {
+        plan.selectedWp = nearWp;
+        return;
+      }
       // check tap on TFR
       for (final tfr in getLoadedTFRs() ?? <TFR>[]) {
         if (tfr.containsPoint(latlng)) {
