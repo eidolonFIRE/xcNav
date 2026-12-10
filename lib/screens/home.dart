@@ -24,6 +24,7 @@ import 'package:xcnav/views/view_waypoints.dart';
 import 'package:xcnav/views/view_wind_table.dart';
 import 'package:xcnav/providers/active_plan.dart';
 import 'package:xcnav/services/acro_service.dart';
+import 'package:xcnav/services/power_save_service.dart';
 
 // widgets
 import 'package:xcnav/widgets/top_instruments.dart';
@@ -47,11 +48,15 @@ class _MyHomePageState extends State<MyHomePage> {
 
   late final ActivePlan plan = Provider.of<ActivePlan>(context, listen: false);
 
+  late final powerSaveWatch =
+      PowerSaveWatch(contextOf: () => mounted ? context : null, inFlight: () => myTelemetry.inFlight);
+
   @override
   void dispose() {
     settingsMgr.acroMode.listenable.removeListener(onAcroMode);
     plan.removeListener(onPlanChanged);
     myTelemetry.removeListener(onPlanChanged);
+    powerSaveWatch.stop();
     super.dispose();
   }
 
@@ -117,6 +122,8 @@ class _MyHomePageState extends State<MyHomePage> {
 
       // --- Check permissions
       checkPermissions(context).then((failed) {
+        // After the permission dialogs, so it doesn't open on top of them
+        if (mounted) powerSaveWatch.start();
         if (context.mounted) {
           if (failed == false && !myTelemetry.isInitialized) {
             // get initial location
