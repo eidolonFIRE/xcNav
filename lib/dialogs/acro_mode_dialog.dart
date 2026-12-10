@@ -41,7 +41,8 @@ class _AcroModeDialogState extends State<AcroModeDialog> {
   }
 
   /// Number field for a value stored in SI units, but typed in the user's display units.
-  Widget _unitField(SettingConfig<double> setting, UnitType type, {required String label, Key? key, Widget? trailing}) {
+  Widget _unitField(SettingConfig<double> setting, UnitType type,
+      {required String label, Key? key, Widget? trailing, int decimals = 0}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(children: [
@@ -53,7 +54,7 @@ class _AcroModeDialogState extends State<AcroModeDialog> {
               textAlign: TextAlign.center,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(suffixText: getUnitStr(type)),
-              initialValue: printValue(type, setting.value, decimals: 0),
+              initialValue: printValue(type, setting.value, decimals: decimals),
               onChanged: (value) {
                 final parsed = parseDoubleValue(type, value);
                 if (parsed != null) setting.value = parsed;
@@ -105,11 +106,15 @@ class _AcroModeDialogState extends State<AcroModeDialog> {
 
             // --- Reserves
             _header(Icons.paragliding, "Reserves",
-                "Descent rate and map color for each reserve. Set reserve 2 to 0 if you only fly one."),
+                "Descent rate and map color for each reserve. Set reserve 2 to 0 if you only fly one. Forward speed is for a steerable reserve: the dashed orange ring shows where you could steer it to. 0 if it only drifts."),
             _unitField(settingsMgr.acroReserve1Rate, UnitType.vario,
                 label: "Reserve 1 (primary)", trailing: _colorButton(settingsMgr.acroReserve1Color)),
+            _unitField(settingsMgr.acroReserve1Speed, UnitType.speed,
+                label: "    forward speed", decimals: 1, trailing: const SizedBox(width: 48)),
             _unitField(settingsMgr.acroReserve2Rate, UnitType.vario,
                 label: "Reserve 2", trailing: _colorButton(settingsMgr.acroReserve2Color)),
+            _unitField(settingsMgr.acroReserve2Speed, UnitType.speed,
+                label: "    forward speed", decimals: 1, trailing: const SizedBox(width: 48)),
 
             // --- Acro descent rate
             _header(

@@ -557,6 +557,85 @@ void main() {
       // Well north of the band
       expect(insideAt(offsetMeters(origin, 1300, 400)), isFalse);
     });
+
+    test("steerable reach: forward speed times time under the reserve", () {
+      final p = predictReserveLandings(
+          from: origin,
+          height: 900,
+          hardDeck: 300,
+          acroRate: 5,
+          reserveRates: [3, 4],
+          reserveSpeeds: [4],
+          windAt: eastWind(5))!;
+      // Reserve 1: 300 s under it from 900 m, 100 s from the hard deck. Reserve 2 has no speed: drift only.
+      expect(p.throwNow.firstWhere((l) => l.reserve == 0).reach, closeTo(1200, 1e-6));
+      expect(p.throwAtHardDeck.firstWhere((l) => l.reserve == 0).reach, closeTo(400, 1e-6));
+      expect(p.landings.where((l) => l.reserve == 1).every((l) => l.reach == 0), isTrue);
+      expect(reserveReachOutline(p.landings.where((l) => l.reserve == 1).toList()), isNull);
+      // Same hands-off spots with or without speed
+      final drift = predictReserveLandings(
+          from: origin, height: 900, hardDeck: 300, acroRate: 5, reserveRates: [3, 4], windAt: eastWind(5))!;
+      expect(meters(drift.throwNow.first.landAt, p.throwNow.first.landAt), lessThan(1e-6));
+    });
+
+    test("reach ring wraps every spot's reach", () {
+      final p = predictReserveLandings(
+          from: origin,
+          height: 900,
+          hardDeck: 300,
+          acroRate: 5,
+          reserveRates: [3],
+          reserveSpeeds: [4],
+          windAt: eastWind(5))!;
+      final ring = reserveReachOutline(p.landings)!;
+      expect(ring.first, ring.last);
+      // Ray casting, in local meters
+      bool insideRing(LatLng latlng) {
+        final pt = metersBetween(origin, latlng);
+        final pts = ring.map((r) => metersBetween(origin, r)).toList();
+        bool inside = false;
+        for (int i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          final a = pts[i], b = pts[j];
+          if ((a.north > pt.north) != (b.north > pt.north) &&
+              pt.east < (b.east - a.east) * (pt.north - a.north) / (b.north - a.north) + a.east) {
+            inside = !inside;
+          }
+        }
+        return inside;
+      }
+
+      for (final l in p.landings) {
+        // Just inside the edge of its reach, on all sides
+        for (final (e, n) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]) {
+          final d = (l.radius + l.reach) * 0.97;
+          expect(insideRing(offsetMeters(l.landAt, e * d, n * d)), isTrue);
+        }
+      }
+      // Throw now: 1500 m east, reach 1200 m + spot. Well past that is out.
+      expect(insideRing(offsetMeters(origin, 1500, 1800)), isFalse);
+      expect(insideRing(offsetMeters(origin, 4000, 0)), isFalse);
+    });
+
+    test("steerable reserve throw from the Sep 8 2026 log", () {
+      // Steady under the reserve from 3,083 ft to 162 ft in 297 s: 596 ft/min, 8.8 mph through the air.
+      // Wind 4-5 mph moved it 428 m; the pilot steered it another 493 m and landed 700 m from the throw.
+      const rate = 596 / 196.85, speed = 8.8 * 0.44704;
+      const throwHeight = (3083 - 162) / 3.281;
+      final p = predictReserveLandings(
+          from: origin,
+          height: throwHeight,
+          hardDeck: throwHeight,
+          acroRate: 5,
+          reserveRates: [rate],
+          reserveSpeeds: [speed],
+          windAt: (h) => (east: 428 / 297, north: 0.0))!;
+      final l = p.throwNow.single;
+      expect(metersBetween(origin, l.landAt).east, closeTo(428, 5));
+      // The hands-off spot misses where the pilot landed; the steerable reach covers it
+      final landed = offsetMeters(origin, 428 + 493 * sin(266 * pi / 180), 493 * cos(266 * pi / 180));
+      expect(meters(l.landAt, landed), greaterThan(l.radius));
+      expect(meters(l.landAt, landed), lessThan(l.radius + l.reach));
+    });
   });
 
   group("zone cutout", () {

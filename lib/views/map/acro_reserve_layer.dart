@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'package:xcnav/models/acro.dart';
 import 'package:xcnav/models/glide_range.dart';
@@ -41,6 +42,8 @@ Uint8List solidZonePixels(GlideRange zone, Color color) {
 ///
 /// Each reserve's whole range is one band. The lowest third of the run is drawn again on top, so it's more solid:
 /// that's where landing near the "Acro" waypoint matters most, since higher throws leave time to steer the reserve.
+/// The solid zones are hands off (pure drift). A steerable reserve also gets a dashed orange ring: everywhere you could
+/// steer it to at its forward speed.
 class AcroReserveLayer extends StatefulWidget {
   const AcroReserveLayer({super.key});
 
@@ -59,6 +62,9 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
   /// Bottom to top
   List<_ZoneImage> images = [];
   ReservePrediction? drawn;
+
+  /// Steerable reach of each reserve that has a forward speed
+  List<List<LatLng>> reachRings = [];
 
   @override
   void initState() {
@@ -91,9 +97,13 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
     if (prediction == drawn) return;
     drawn = prediction;
     if (prediction == null) {
+      reachRings = [];
       setImages([]);
       return;
     }
+    reachRings = [
+      for (final r in [0, 1]) reserveReachOutline(prediction.landings.where((l) => l.reserve == r).toList())
+    ].nonNulls.toList();
     // Whole range and lower third, per reserve
     GlideRange? zoneOf(Iterable<ReserveLanding> landings, int reserve) {
       final mine = landings.where((l) => l.reserve == reserve).toList();
@@ -180,6 +190,19 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
             child: Stack(children: images.map((each) => imageLayer(camera, each)).toList()),
           ),
         ),
+
+      // Where a steerable reserve could be flown to
+      if (reachRings.isNotEmpty)
+        PolylineLayer(polylines: [
+          for (final ring in reachRings)
+            Polyline(
+                points: ring,
+                color: Colors.orange,
+                strokeWidth: 3,
+                borderColor: Colors.black,
+                borderStrokeWidth: 1,
+                pattern: StrokePattern.dashed(segments: const [12, 8])),
+        ]),
 
       // Where to start the run so the lower third lands on the waypoint
       if (startAt != null && me != null)

@@ -145,7 +145,8 @@ class AcroService with ChangeNotifier {
             wind == null ? null : (east: wind.windSpd * sin(wind.windHdg), north: wind.windSpd * cos(wind.windHdg)),
         hardDeck: hardDeck,
         acroRate: settingsMgr.acroDescentRate.value,
-        reserveRates: [settingsMgr.acroReserve1Rate.value, settingsMgr.acroReserve2Rate.value]);
+        reserveRates: [settingsMgr.acroReserve1Rate.value, settingsMgr.acroReserve2Rate.value],
+        reserveSpeeds: [settingsMgr.acroReserve1Speed.value, settingsMgr.acroReserve2Speed.value]);
 
     if (run != null) {
       if (run.accepted) {
@@ -174,7 +175,8 @@ class AcroService with ChangeNotifier {
       WindVector? currentWind,
       required double hardDeck,
       required double acroRate,
-      required List<double> reserveRates}) {
+      required List<double> reserveRates,
+      List<double> reserveSpeeds = const []}) {
     final now = geo.time;
 
     // --- Height reference
@@ -234,6 +236,7 @@ class AcroService with ChangeNotifier {
           hardDeck: hardDeck,
           acroRate: acroRate,
           reserveRates: reserveRates,
+          reserveSpeeds: reserveSpeeds,
           windAt: windAt,
           target: acroWaypoint?.latlng.first);
     }

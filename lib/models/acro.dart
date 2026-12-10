@@ -310,6 +310,10 @@ class ReserveLanding {
   /// Meters
   final double radius;
 
+  /// How far a steerable reserve can fly from [landAt] (meters): its forward speed times the time under it.
+  /// 0 for a reserve that only drifts.
+  final double reach;
+
   /// In the lowest third of the run, where landing near the acro waypoint matters most
   final bool lowerThird;
 
@@ -320,6 +324,7 @@ class ReserveLanding {
       required this.throwAt,
       required this.landAt,
       required this.radius,
+      this.reach = 0,
       required this.lowerThird});
 }
 
@@ -348,14 +353,17 @@ class ReservePrediction {
 /// Where the reserve would land if thrown anywhere from now down to the hard deck.
 ///
 /// The pilot drifts with the wind during the run at [acroRate], throws at some height, then drifts under the reserve
-/// at its rate. Pure drift: no forward flight under the reserve. [height] and [hardDeck] are meters above the ground,
-/// [windAt] takes meters above the ground. Null when the wind isn't known.
+/// at its rate. Each landing spot is where the reserve lands hands off (pure drift). [reserveSpeeds] (m/s, same order
+/// as [reserveRates]) are the forward speeds of steerable reserves: each spot also gets the reach the pilot could steer
+/// to. [height] and [hardDeck] are meters above the ground, [windAt] takes meters above the ground. Null when the wind
+/// isn't known.
 ReservePrediction? predictReserveLandings(
     {required LatLng from,
     required double height,
     required double hardDeck,
     required double acroRate,
     required List<double> reserveRates,
+    List<double> reserveSpeeds = const [],
     required WindAt windAt,
     LatLng? target}) {
   // Reserves in use: (index, rate)
@@ -385,6 +393,7 @@ ReservePrediction? predictReserveLandings(
       final north = run.north + under.north;
       final driftDist =
           sqrt(run.east * run.east + run.north * run.north) + sqrt(under.east * under.east + under.north * under.north);
+      final speed = reserve < reserveSpeeds.length ? max(0.0, reserveSpeeds[reserve]) : 0.0;
       landings.add(ReserveLanding(
           throwHeight: throwHeight,
           rate: rate,
@@ -392,6 +401,7 @@ ReservePrediction? predictReserveLandings(
           throwAt: throwAt,
           landAt: offsetMeters(from, east, north),
           radius: reserveSpotBase + reserveSpotGrowth * driftDist,
+          reach: speed * throwHeight / rate,
           lowerThird: lowerThird));
       if (lowerThird) {
         sumEast += east;
@@ -407,6 +417,44 @@ ReservePrediction? predictReserveLandings(
   if (target != null) startAt = offsetMeters(target, -meanEast, -meanNorth);
   return ReservePrediction(
       landings: landings, startAt: startAt, lowerThirdCenter: offsetMeters(from, meanEast, meanNorth));
+}
+
+/// Points around each spot's circle when outlining the steerable reach
+const int _reachCirclePoints = 48;
+
+/// Outline of everywhere a steerable reserve could land: each landing spot grown by its reach, wrapped in one convex
+/// ring (closed: the last point repeats the first). Null when none of [landings] can be steered.
+///
+/// Convex is close enough: the reach grows with throw height, so the spots' circles make a cone with no deep dents.
+List<LatLng>? reserveReachOutline(List<ReserveLanding> landings) {
+  final steerable = landings.where((l) => l.reach > 0).toList();
+  if (steerable.isEmpty) return null;
+  final origin = steerable.first.landAt;
+  final points = <(double, double)>[];
+  for (final l in steerable) {
+    final c = metersBetween(origin, l.landAt);
+    final r = l.radius + l.reach;
+    for (int i = 0; i < _reachCirclePoints; i++) {
+      final a = 2 * pi * i / _reachCirclePoints;
+      points.add((c.east + r * cos(a), c.north + r * sin(a)));
+    }
+  }
+  // Convex hull, monotone chain
+  points.sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
+  double cross((double, double) o, (double, double) a, (double, double) b) =>
+      (a.$1 - o.$1) * (b.$2 - o.$2) - (a.$2 - o.$2) * (b.$1 - o.$1);
+  final hull = <(double, double)>[];
+  for (final pass in [points, points.reversed.toList()]) {
+    final start = hull.length;
+    for (final p in pass) {
+      while (hull.length >= start + 2 && cross(hull[hull.length - 2], hull.last, p) <= 0) {
+        hull.removeLast();
+      }
+      hull.add(p);
+    }
+    hull.removeLast();
+  }
+  return [for (final p in hull) offsetMeters(origin, p.$1, p.$2), offsetMeters(origin, hull.first.$1, hull.first.$2)];
 }
 
 /// Cell size limits for the landing zone raster (meters)

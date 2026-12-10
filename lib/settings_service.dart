@@ -286,6 +286,8 @@ class SettingsMgr {
   late final SettingConfig<double> acroHardDeck;
   late final SettingConfig<double> acroReserve1Rate;
   late final SettingConfig<double> acroReserve2Rate;
+  late final SettingConfig<double> acroReserve1Speed;
+  late final SettingConfig<double> acroReserve2Speed;
   late final SettingConfig<double> acroDescentRate;
   late final SettingConfig<int> acroDescentRuns;
   late final SettingConfig<Color> acroReserve1Color;
@@ -489,10 +491,15 @@ class SettingsMgr {
     // --- Acro (edited in acro mode dialog). Meters and m/s.
     acroHardDeck = SettingConfig(this, prefs, "Acro", "acroHardDeck", 304.8,
         title: "Acro Hard Deck", hidden: true, setter: (value) => value.clamp(0.0, 3000.0));
-    acroReserve1Rate = SettingConfig(this, prefs, "Acro", "acroReserve1Rate", 587 / 196.85,
+    // Reserve 1 defaults measured on the owner's steerable reserve throw (Sep 8 2026 log): 596 ft/min, 8.8 mph
+    acroReserve1Rate = SettingConfig(this, prefs, "Acro", "acroReserve1Rate", 596 / 196.85,
         title: "Acro Reserve 1 Descent Rate", hidden: true, setter: (value) => value.clamp(0.0, 20.0));
     acroReserve2Rate = SettingConfig(this, prefs, "Acro", "acroReserve2Rate", 0.0,
         title: "Acro Reserve 2 Descent Rate", hidden: true, setter: (value) => value.clamp(0.0, 20.0));
+    acroReserve1Speed = SettingConfig(this, prefs, "Acro", "acroReserve1Speed", 8.8 * 0.44704,
+        title: "Acro Reserve 1 Forward Speed", hidden: true, setter: (value) => value.clamp(0.0, 15.0));
+    acroReserve2Speed = SettingConfig(this, prefs, "Acro", "acroReserve2Speed", 0.0,
+        title: "Acro Reserve 2 Forward Speed", hidden: true, setter: (value) => value.clamp(0.0, 15.0));
     acroDescentRate = SettingConfig(this, prefs, "Acro", "acroDescentRate", 1000 / 196.85,
         title: "Acro Descent Rate", hidden: true, setter: (value) => value.clamp(0.5, 40.0));
     acroDescentRuns = SettingConfig(this, prefs, "Acro", "acroDescentRuns", 0,
