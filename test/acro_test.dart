@@ -196,13 +196,31 @@ void main() {
       expect(table.bands.keys.toList()..sort(), [0, 1, 2, 3]);
     });
 
-    test("newer estimates count more", () {
-      final band = WindBand(east: 0, north: 0, airspeed: 12, updated: 0);
-      for (int i = 1; i <= 10; i++) {
-        band.add(est(0, 10, time: i));
+    test("estimates count half as much every 10 minutes", () {
+      const halfLife = 10 * 60000;
+      // Same time: an even average
+      final even = WindBand(east: 0, north: 0, airspeed: 12, updated: 0)..add(est(0, 10, time: 0));
+      expect(even.east, closeTo(5, 1e-9));
+      // 10 minutes newer: the old one counts half, so 2/3 of the way
+      final newer = WindBand(east: 0, north: 0, airspeed: 12, updated: 0)..add(est(0, 9, time: halfLife));
+      expect(newer.east, closeTo(6, 1e-9));
+      expect(newer.weight, closeTo(1.5, 1e-9));
+      // Arriving 10 minutes late (older than the band): it counts half
+      final late = WindBand(east: 0, north: 0, airspeed: 12, updated: halfLife)..add(est(0, 9, time: 0));
+      expect(late.east, closeTo(3, 1e-9));
+      expect(late.updated, halfLife);
+      // Two hours old with lots of turns behind it: a fresh turn still all but replaces it
+      final stale = WindBand(east: 0, north: 0, airspeed: 12, count: 50, weight: 20, updated: 0)
+        ..add(est(0, 10, time: 12 * halfLife));
+      expect(stale.east, greaterThan(9.9));
+      expect(stale.count, 51);
+      // Several fresh turns agreeing count more than one
+      final agreed = WindBand(east: 10, north: 0, airspeed: 12, updated: 0);
+      for (int i = 1; i <= 4; i++) {
+        agreed.add(est(0, 10, time: i * 1000));
       }
-      expect(band.east, greaterThan(9.5));
-      expect(band.count, 11);
+      agreed.add(est(0, 0, time: 5000));
+      expect(agreed.east, closeTo(10 * 5 / 6, 0.01));
     });
 
     test("old bands expire", () {
@@ -219,6 +237,7 @@ void main() {
       expect(loaded.bands.keys, table.bands.keys);
       expect(loaded.windAt(300)!.east, 3);
       expect(loaded.bands.values.first.updated, 1234);
+      expect(loaded.bands.values.first.weight, table.bands.values.first.weight);
     });
 
     test("wind direction is where it blows from", () {

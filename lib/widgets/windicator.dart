@@ -97,7 +97,8 @@ class Windicator extends StatelessWidget {
                                 alignment: Alignment.bottomCenter,
                                 child: Padding(
                                   padding: EdgeInsets.only(bottom: 2 * scale),
-                                  child: Text("TABLE",
+                                  // Fork: table wind older than a measuring pilot would trust says how old it is
+                                  child: Text(tableLabel(shown!.tableAge),
                                       style: TextStyle(
                                           color: Colors.lightBlueAccent,
                                           fontWeight: FontWeight.bold,

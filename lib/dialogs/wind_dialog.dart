@@ -18,6 +18,7 @@ import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/providers/wind.dart';
 import 'package:xcnav/units.dart';
 import 'package:xcnav/util.dart';
+import 'package:xcnav/views/view_wind_table.dart' show WindTableSection, windPlotHistory;
 import 'package:xcnav/widgets/map_button.dart';
 import 'package:xcnav/widgets/waypoint_marker.dart';
 import 'package:xcnav/widgets/wind_plot.dart';
@@ -165,7 +166,8 @@ class _WindDialogState extends State<WindDialog> with SingleTickerProviderStateM
 
     Widget buildContent(double chartSize) => ListView(
           shrinkWrap: !embedded,
-          physics: embedded ? null : const NeverScrollableScrollPhysics(),
+          // Fork: the detector scrolls, for the wind table under it
+          physics: embedded || _tabController.index == 0 ? null : const NeverScrollableScrollPhysics(),
           children: [
             embedded
                 ? Row(children: [
@@ -180,6 +182,7 @@ class _WindDialogState extends State<WindDialog> with SingleTickerProviderStateM
               // ---- Detector
               //
               // ====================================================================================
+              Column(mainAxisSize: MainAxisSize.min, children: [
               Consumer<Wind>(builder: (context, wind, _) {
                 return Row(
                     mainAxisSize: MainAxisSize.max,
@@ -264,16 +267,25 @@ class _WindDialogState extends State<WindDialog> with SingleTickerProviderStateM
                                                   ],
                                                 ))
                                               : ClipRect(
-                                                  child: CustomPaint(
-                                                    painter: WindPlotPainter(
-                                                        3,
-                                                        wind.result!.samplesX,
-                                                        wind.result!.samplesY,
-                                                        wind.result!.maxSpd * 1.1,
-                                                        wind.result!.circleCenter,
-                                                        wind.result!.airspeed,
-                                                        northlockWind),
-                                                  ),
+                                                  child: Builder(builder: (context) {
+                                                    // Fork: older points from the wind table's fixes, faded
+                                                    final history = windPlotHistory(myTelemetry.geo);
+                                                    final maxSpd = history.fold(
+                                                        wind.result!.maxSpd,
+                                                        (m, p) =>
+                                                            p.opacity < 0.05 ? m : max(m, Offset(p.x, p.y).distance));
+                                                    return CustomPaint(
+                                                      painter: WindPlotPainter(
+                                                          3,
+                                                          wind.result!.samplesX,
+                                                          wind.result!.samplesY,
+                                                          maxSpd * 1.1,
+                                                          wind.result!.circleCenter,
+                                                          wind.result!.airspeed,
+                                                          northlockWind,
+                                                          history: history),
+                                                    );
+                                                  }),
                                                 ),
                                           Positioned(
                                               left: 4,
@@ -311,6 +323,9 @@ class _WindDialogState extends State<WindDialog> with SingleTickerProviderStateM
                           })
                     ]);
               }),
+              // Fork: wind by altitude, right under the circle fit
+              const WindTableSection(),
+              ]),
 
               // ====================================================================================
               //

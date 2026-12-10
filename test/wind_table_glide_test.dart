@@ -152,9 +152,35 @@ void main() {
       final shown = service.shownWind(null, above)!;
       expect(shown.fromTable, isTrue);
       expect(shown.windSpd, closeTo(4, 0.2));
-      // Half an hour later the table is too old to show
+      expect(shown.tableAge, inInclusiveRange(60000, 70000));
+      expect(tableLabel(shown.tableAge), "TABLE");
+      // Half an hour later with no turns since (cross-country): still shown, marked old
       final later = Geo(lat: origin.latitude, lng: origin.longitude, alt: 1300, timestamp: last.time + 31 * 60000);
-      expect(service.shownWind(null, later), isNull);
+      final old = service.shownWind(null, later)!;
+      expect(old.fromTable, isTrue);
+      expect(tableLabel(old.tableAge), "31m OLD");
+      // 3 hours later it's gone
+      final gone = Geo(lat: origin.latitude, lng: origin.longitude, alt: 1300, timestamp: last.time + 181 * 60000);
+      expect(service.shownWind(null, gone), isNull);
+    });
+
+    test("measuring trusts 30 minutes, cross-country 3 hours", () {
+      const minute = 60000;
+      expect(windTrustAge(now: 100 * minute, lastTurn: null), windTableMaxAge);
+      expect(windTrustAge(now: 100 * minute, lastTurn: 90 * minute), windTableUseAge);
+      expect(windTrustAge(now: 100 * minute, lastTurn: 89 * minute), windTableMaxAge);
+
+      final service = WindTableService();
+      service.table
+        ..add(est(WindTable.bandCenter(8), 5, time: 0)) // 50 minutes old
+        ..add(est(WindTable.bandCenter(9), 3, time: 40 * minute)); // 10 minutes old
+      // No turn for a while: both bands
+      expect(service.freshTable(50 * minute).bands.keys, unorderedEquals([8, 9]));
+      // A clean turn 2 minutes ago: only the last half hour
+      service.lastEstimate = est(WindTable.bandCenter(9), 3, time: 48 * minute);
+      expect(service.freshTable(50 * minute).bands.keys, [9]);
+      expect(service.trustAge(50 * minute), windTableUseAge);
+      expect(tableLabel(80 * minute), "1h20 OLD");
     });
 
     test("not below 100 ft", () {
@@ -164,6 +190,36 @@ void main() {
       }
       expect(service.gate, isNotNull);
       expect(service.table.isEmpty, isTrue);
+      expect(service.recentFixes, isEmpty);
+    });
+
+    test("keeps 20 minutes of clean fixes for the wind plot", () {
+      final service = WindTableService();
+      for (final geo in circling()) {
+        service.handleGeo(geo, gForce: const []);
+      }
+      expect(service.recentFixes.length, 90);
+      final first = service.recentFixes.first;
+      expect(first.north, closeTo(12, 0.01));
+      expect(first.east, closeTo(4, 0.01));
+      // 22 minutes later the old ones are gone
+      service.handleGeo(
+          Geo(lat: origin.latitude, lng: origin.longitude, alt: 1300, timestamp: 1000000 + 22 * 60000, spd: 5)
+            ..ground = 1000,
+          gForce: const []);
+      expect(service.recentFixes.length, 1);
+    });
+
+    test("old fixes and fixes at other heights fade", () {
+      const now = 10000000;
+      GroundFix fix(int agoMs, double alt) => (time: now - agoMs, alt: alt, east: 1.0, north: 0.0);
+      expect(groundFixOpacity(fix(0, 1000), now: now, alt: 1000), 1.0);
+      final old = groundFixOpacity(fix(8 * 60000, 1000), now: now, alt: 1000);
+      final higher = groundFixOpacity(fix(0, 1000 + 152.4), now: now, alt: 1000);
+      expect(old, closeTo(exp(-1), 1e-9));
+      expect(higher, closeTo(exp(-1), 1e-9));
+      expect(groundFixOpacity(fix(8 * 60000, 1000 + 152.4), now: now, alt: 1000), closeTo(exp(-2), 1e-9));
+      expect(groundFixOpacity(fix(0, 1000 - 152.4), now: now, alt: 1000), closeTo(higher, 1e-9));
     });
   });
 

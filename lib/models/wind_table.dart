@@ -10,12 +10,23 @@ typedef WindAt = WindVector? Function(double alt);
 /// Height of each wind table band (meters). 500 ft, counted up from 0 ft MSL.
 const double windBandHeight = 152.4;
 
-/// Wind table entries older than this are dropped.
+/// Wind table entries older than this are dropped. Without fresh turns (a long cross-country leg) they're still used up
+/// to this age: old wind beats no wind.
 const Duration windTableMaxAge = Duration(hours: 3);
 
-/// Wind table entries older than this aren't used for the wind indicator or the glide range. Morning and evening
-/// (when paramotors fly) the low winds change fastest, so anything older is a guess.
+/// While the pilot is measuring (a clean turn within [windMeasuringWindow]), entries older than this aren't used.
+/// Morning and evening (when paramotors fly) the low winds change fastest, so anything older is a guess.
 const Duration windTableUseAge = Duration(minutes: 30);
+
+/// A clean turn this recent means the pilot is measuring the wind, so only entries within [windTableUseAge] are used.
+const Duration windMeasuringWindow = Duration(minutes: 10);
+
+/// How long until an estimate counts half as much in its band.
+const Duration windBandHalfLife = Duration(minutes: 10);
+
+/// How old a band may be and still be used, given the newest clean turn's time ([lastTurn], ms).
+Duration windTrustAge({required int now, int? lastTurn}) =>
+    lastTurn != null && now - lastTurn <= windMeasuringWindow.inMilliseconds ? windTableUseAge : windTableMaxAge;
 
 /// How far the pilot can move up or down from the last clean turn before the wind indicator shows the wind table
 /// (meters). 250 ft: half a band.
@@ -348,33 +359,49 @@ class WindBand {
   double airspeed;
   int count;
 
+  /// Total weight of the estimates as of [updated]. Each one starts at 1 and halves every [windBandHalfLife].
+  double weight;
+
   /// Milliseconds since epoch of the newest estimate
   int updated;
 
-  WindBand({required this.east, required this.north, required this.airspeed, this.count = 1, required this.updated});
+  WindBand(
+      {required this.east,
+      required this.north,
+      required this.airspeed,
+      this.count = 1,
+      this.weight = 1,
+      required this.updated});
 
   double get speed => sqrt(east * east + north * north);
 
   /// Radians. Direction the wind blows from.
   double get fromHdg => (atan2(-east, -north) + 2 * pi) % (2 * pi);
 
-  /// Blend in a new estimate. Newer estimates count more, so the band follows the wind as it changes.
+  /// Blend in a new estimate. Weights halve every [windBandHalfLife], so a fresh turn mostly replaces old data, and
+  /// several fresh turns that agree count more than one.
   void add(WindEstimate est) {
-    final weight = max(0.3, 1 / (count + 1));
-    east += (est.east - east) * weight;
-    north += (est.north - north) * weight;
-    airspeed += (est.airspeed - airspeed) * weight;
+    final dt = est.time - updated;
+    final halfLife = windBandHalfLife.inMilliseconds;
+    final bandWeight = dt > 0 ? weight * pow(0.5, dt / halfLife) : weight;
+    final estWeight = dt < 0 ? pow(0.5, -dt / halfLife).toDouble() : 1.0;
+    final share = estWeight / (bandWeight + estWeight);
+    east += (est.east - east) * share;
+    north += (est.north - north) * share;
+    airspeed += (est.airspeed - airspeed) * share;
+    weight = bandWeight + estWeight;
     count++;
     updated = max(updated, est.time);
   }
 
-  Map<String, dynamic> toJson() => {"e": east, "n": north, "a": airspeed, "c": count, "t": updated};
+  Map<String, dynamic> toJson() => {"e": east, "n": north, "a": airspeed, "c": count, "w": weight, "t": updated};
 
   factory WindBand.fromJson(Map<String, dynamic> json) => WindBand(
       east: (json["e"] as num).toDouble(),
       north: (json["n"] as num).toDouble(),
       airspeed: (json["a"] as num).toDouble(),
       count: json["c"] as int,
+      weight: (json["w"] as num?)?.toDouble() ?? 1,
       updated: json["t"] as int);
 }
 
@@ -423,6 +450,14 @@ class WindTable {
       if (nowMs - b.updated <= maxAge.inMilliseconds) table.bands[k] = b;
     });
     return table;
+  }
+
+  /// How old (ms) the wind at [alt] (meters MSL) is: the age of the nearest band. Null when empty.
+  int? ageAt(double alt, int nowMs) {
+    if (bands.isEmpty) return null;
+    final band = bandFor(alt);
+    final nearest = bands.keys.reduce((a, b) => (a - band).abs() <= (b - band).abs() ? a : b);
+    return max(0, nowMs - bands[nearest]!.updated);
   }
 
   /// Wind at [alt] (meters MSL), only where it was measured: in the band at [alt] or the one next to it.

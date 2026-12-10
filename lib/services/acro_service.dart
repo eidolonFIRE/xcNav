@@ -242,7 +242,8 @@ class AcroService with ChangeNotifier {
     predictionWindAt = null;
     final ref = groundRef;
     if (ref != null && height != null && height! > 0) {
-      WindVector? windAt(double h) => table.windAt(ref + h) ?? currentWind;
+      final trusted = winds.freshTable(now);
+      WindVector? windAt(double h) => trusted.windAt(ref + h) ?? currentWind;
       predictionWindAt = windAt;
       prediction = predictReserveLandings(
           from: geo.latlng,
