@@ -13,6 +13,7 @@ import 'package:xcnav/models/waypoint.dart';
 import 'package:xcnav/models/wind_table.dart';
 import 'package:xcnav/providers/active_plan.dart';
 import 'package:xcnav/services/acro_service.dart';
+import 'package:xcnav/services/reserve_reach_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/util.dart';
 import 'package:xcnav/widgets/waypoint_marker.dart' show colorOptions;
@@ -638,6 +639,101 @@ void main() {
     });
   });
 
+  group("steerable reach over terrain", () {
+    // 4 m/s forward, 3 m/s down, 2 m/s east wind, thrown 900 m above ground at 1000 m MSL
+    const groundRef = 1000.0;
+    ReservePrediction predict({List<double> speeds = const [4]}) => predictReserveLandings(
+        from: origin,
+        height: 900,
+        hardDeck: 300,
+        acroRate: 5,
+        reserveRates: [3],
+        reserveSpeeds: speeds,
+        windAt: eastWind(2))!;
+
+    ReserveReachJob job(ReserveLanding l, GroundSampler sampler) {
+      final params = reserveGlideParams(l, groundRef: groundRef, windAt: eastWind(2));
+      return (GlideGrid.sample(l.throwAt, reserveGridRadius(l, params), sampler), params);
+    }
+
+    bool inRings(List<List<LatLng>> rings, LatLng latlng) {
+      bool inside = false;
+      for (final ring in rings) {
+        final pt = metersBetween(origin, latlng);
+        final pts = ring.map((r) => metersBetween(origin, r)).toList();
+        for (int i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          final a = pts[i], b = pts[j];
+          if ((a.north > pt.north) != (b.north > pt.north) &&
+              pt.east < (b.east - a.east) * (pt.north - a.north) / (b.north - a.north) + a.east) {
+            inside = !inside;
+          }
+        }
+      }
+      return inside;
+    }
+
+    test("flat ground: drift plus forward speed times time under it, all around", () {
+      final l = predict().throwNow.single;
+      final reach = solveReserveReach([job(l, (latlng, zoom) => groundRef)]);
+      expect(reach.hasUnknown, isFalse);
+      // 300 s under it: drifts 600 m east, can fly 1200 m any way from there
+      expect(metersBetween(origin, l.landAt).east, closeTo(600, 1));
+      for (final (e, n) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]) {
+        expect(inRings(reach.rings, offsetMeters(l.landAt, e * 1100, n * 1100)), isTrue, reason: "inside ($e, $n)");
+        expect(inRings(reach.rings, offsetMeters(l.landAt, e * 1350, n * 1350)), isFalse, reason: "outside ($e, $n)");
+      }
+    });
+
+    test("higher ground ends the glide sooner", () {
+      final l = predict().throwNow.single;
+      // Ground 300 m higher everywhere: 200 s under it, drifts 400 m, flies 800 m
+      final reach = solveReserveReach([job(l, (latlng, zoom) => groundRef + 300)]);
+      final center = offsetMeters(origin, 400, 0);
+      expect(inRings(reach.rings, offsetMeters(center, 0, 700)), isTrue);
+      expect(inRings(reach.rings, offsetMeters(center, 0, 950)), isFalse);
+      expect(inRings(reach.rings, offsetMeters(center, -950, 0)), isFalse);
+    });
+
+    test("a ridge blocks the way past it", () {
+      final l = predict().throwNow.single;
+      // A wall 1,000 m high, 300 m north of the throw
+      double? ridge(LatLng latlng, int zoom) {
+        final north = metersBetween(origin, latlng).north;
+        return north > 300 && north < 500 ? groundRef + 1000 : groundRef;
+      }
+
+      final reach = solveReserveReach([job(l, ridge)]);
+      expect(inRings(reach.rings, offsetMeters(l.landAt, 0, -1000)), isTrue);
+      expect(inRings(reach.rings, offsetMeters(l.landAt, 0, 800)), isFalse);
+    });
+
+    test("unloaded ground is reported", () {
+      final l = predict().throwNow.single;
+      expect(solveReserveReach([job(l, (latlng, zoom) => null)]).hasUnknown, isTrue);
+    });
+
+    test("throws spread from now to the hard deck", () {
+      final throws = reserveTerrainThrowsOf(predict().landings);
+      expect(throws.length, reserveTerrainThrows);
+      expect(throws.first.throwHeight, 900);
+      expect(throws.last.throwHeight, closeTo(300, 1e-6));
+      expect(reserveTerrainThrowsOf(predict(speeds: [0]).landings), isEmpty);
+    });
+
+    test("service: terrain outline per steerable reserve", () async {
+      final service = ReserveReachService(
+          sampler: (latlng, zoom) => groundRef, solver: (jobs) async => solveReserveReach(jobs));
+      service.update(predict(), groundRef: groundRef, windAt: eastWind(2));
+      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero);
+      expect(service.rings.value.keys, [0]);
+      // Hard deck throw: 120 s of acro (600 m), 100 s under it (200 m drift, 400 m reach)
+      expect(inRings(service.rings.value[0]!, offsetMeters(origin, 800, 350)), isTrue);
+      service.update(null);
+      expect(service.rings.value, isEmpty);
+    });
+  });
+
   group("zone cutout", () {
     test("reserve 1 is cut where it overlaps reserve 2", () {
       final p = predictReserveLandings(
@@ -716,6 +812,43 @@ void main() {
       settingsMgr.acroMode.value = false;
       service.onPlanChanged(plan);
       expect(settingsMgr.acroMode.value, isFalse);
+    });
+
+    test("a new Acro waypoint deletes the old ones", () async {
+      // settingsMgr was set up by the test above
+      final plan = ActivePlan();
+      final service = AcroService(groundAt: (latlng) => null);
+      final lz = Waypoint(name: "LZ", latlngs: [origin]);
+      final first = Waypoint(name: "Acro", latlngs: [origin]);
+      plan.waypoints[lz.id] = lz;
+      plan.waypoints[first.id] = first;
+      service.onPlanChanged(plan);
+      await Future.delayed(Duration.zero);
+      expect(plan.waypoints.keys.toSet(), {lz.id, first.id});
+
+      // Added
+      final second = Waypoint(name: "ACRO ", latlngs: [offsetMeters(origin, 500, 0)], newId: "second");
+      plan.waypoints[second.id] = second;
+      service.onPlanChanged(plan);
+      await Future.delayed(Duration.zero);
+      expect(plan.waypoints.keys.toSet(), {lz.id, second.id});
+      expect(second.color, colorOptions["purple"]!.toARGB32());
+
+      // Renamed
+      lz.name = "acro";
+      service.onPlanChanged(plan);
+      await Future.delayed(Duration.zero);
+      expect(plan.waypoints.keys.toSet(), {lz.id});
+
+      // Several at once (a plan loaded with duplicates): only the last stays
+      final a = Waypoint(name: "Acro", latlngs: [origin], newId: "a");
+      final b = Waypoint(name: "Acro", latlngs: [origin], newId: "b");
+      plan.waypoints[a.id] = a;
+      plan.waypoints[b.id] = b;
+      service.onPlanChanged(plan);
+      await Future.delayed(Duration.zero);
+      expect(plan.waypoints.keys.toSet(), {b.id});
+      expect(findAcroWaypoint(plan.waypoints.values), b);
     });
 
     test("climbing turns fill the wind table, then predict landings", () {

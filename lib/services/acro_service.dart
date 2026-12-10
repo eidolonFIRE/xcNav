@@ -51,6 +51,9 @@ class AcroService with ChangeNotifier {
   WindEstimate? get lastEstimate => winds.lastEstimate;
   AcroRun? lastRun;
   ReservePrediction? prediction;
+
+  /// Wind [prediction] was made with. Takes meters above [groundRef].
+  WindAt? predictionWindAt;
   Waypoint? acroWaypoint;
 
   /// Ground the heights are measured from (meters MSL)
@@ -103,21 +106,30 @@ class AcroService with ChangeNotifier {
 
   Future<void> load() => winds.load();
 
-  bool _hadAcroWaypoint = false;
+  /// Acro waypoints seen at the last plan change
+  Set<WaypointID> _acroIds = {};
 
-  /// Acro waypoints are always purple, and adding one turns acro mode on.
+  /// There's only ever one acro waypoint: a new one (added, or renamed "Acro") deletes the others. It's always purple,
+  /// and adding one turns acro mode on.
   void onPlanChanged(ActivePlan plan) {
     final purple = colorOptions["purple"]!.toARGB32();
-    final toRecolor = plan.waypoints.values.where((wp) => isAcroWaypoint(wp) && wp.color != purple).toList();
-    final hasAcro = findAcroWaypoint(plan.waypoints.values) != null;
-    if (hasAcro && !_hadAcroWaypoint) settingsMgr.acroMode.value = true;
-    _hadAcroWaypoint = hasAcro;
+    final acros = plan.waypoints.values.where(isAcroWaypoint).toList();
+    final added = acros.where((wp) => !_acroIds.contains(wp.id)).toList();
+    if (added.isNotEmpty) settingsMgr.acroMode.value = true;
+    // Keep the newest: the last one added (the plan keeps waypoints in the order they came in)
+    final keep = added.isNotEmpty ? added.last : acros.lastOrNull;
+    final toRemove = acros.where((wp) => wp != keep).toList();
+    _acroIds = {if (keep != null) keep.id};
+    final toRecolor = keep != null && keep.color != purple ? keep : null;
     // Not while the plan is still notifying
-    if (toRecolor.isNotEmpty) {
+    if (toRemove.isNotEmpty || toRecolor != null) {
       scheduleMicrotask(() {
-        for (final wp in toRecolor) {
-          wp.color = purple;
-          plan.updateWaypoint(wp);
+        for (final wp in toRemove) {
+          plan.removeWaypoint(wp.id);
+        }
+        if (toRecolor != null) {
+          toRecolor.color = purple;
+          plan.updateWaypoint(toRecolor);
         }
       });
     }
@@ -227,9 +239,11 @@ class AcroService with ChangeNotifier {
 
     // --- Reserve landings
     prediction = null;
+    predictionWindAt = null;
     final ref = groundRef;
     if (ref != null && height != null && height! > 0) {
       WindVector? windAt(double h) => table.windAt(ref + h) ?? currentWind;
+      predictionWindAt = windAt;
       prediction = predictReserveLandings(
           from: geo.latlng,
           height: height!,

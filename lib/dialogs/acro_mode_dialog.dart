@@ -93,7 +93,7 @@ class _AcroModeDialogState extends State<AcroModeDialog> {
 
             // --- Acro box
             _header(Icons.place, "Acro Box",
-                "Name a waypoint \"$acroWaypointName\" to make it the center of your acro box: where you want to land under reserve. It turns purple and turns acro mode on."),
+                "Name a waypoint \"$acroWaypointName\" to make it the center of your acro box: where you want to land under reserve. It turns purple and turns acro mode on. There's only one: a new one deletes the old."),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(children: [

@@ -10,6 +10,7 @@ import 'package:xcnav/models/acro.dart';
 import 'package:xcnav/models/glide_range.dart';
 import 'package:xcnav/providers/my_telemetry.dart';
 import 'package:xcnav/services/acro_service.dart';
+import 'package:xcnav/services/reserve_reach_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/views/map/glide_range_layer.dart';
 
@@ -43,7 +44,7 @@ Uint8List solidZonePixels(GlideRange zone, Color color) {
 /// Each reserve's whole range is one band. The lowest third of the run is drawn again on top, so it's more solid:
 /// that's where landing near the "Acro" waypoint matters most, since higher throws leave time to steer the reserve.
 /// The solid zones are hands off (pure drift). A steerable reserve also gets a dashed orange ring: everywhere you could
-/// steer it to at its forward speed.
+/// steer it to at its forward speed, through the wind table, until it meets the terrain.
 class AcroReserveLayer extends StatefulWidget {
   const AcroReserveLayer({super.key});
 
@@ -63,13 +64,14 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
   List<_ZoneImage> images = [];
   ReservePrediction? drawn;
 
-  /// Steerable reach of each reserve that has a forward speed
-  List<List<LatLng>> reachRings = [];
+  /// Steerable reach of each reserve that has a forward speed, over flat ground. Shown until the terrain one is ready.
+  Map<int, List<LatLng>> flatRings = {};
 
   @override
   void initState() {
     super.initState();
     acroService.addListener(onPrediction);
+    reserveReachService.rings.addListener(onReach);
     settingsMgr.acroReserve1Color.listenable.addListener(onColor);
     settingsMgr.acroReserve2Color.listenable.addListener(onColor);
     onPrediction();
@@ -78,6 +80,8 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
   @override
   void dispose() {
     acroService.removeListener(onPrediction);
+    reserveReachService.rings.removeListener(onReach);
+    reserveReachService.clear();
     settingsMgr.acroReserve1Color.listenable.removeListener(onColor);
     settingsMgr.acroReserve2Color.listenable.removeListener(onColor);
     for (final each in images) {
@@ -92,18 +96,24 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
     onPrediction();
   }
 
+  void onReach() {
+    if (mounted) setState(() {});
+  }
+
   void onPrediction() {
     final prediction = acroService.prediction;
     if (prediction == drawn) return;
     drawn = prediction;
+    reserveReachService.update(prediction, groundRef: acroService.groundRef, windAt: acroService.predictionWindAt);
     if (prediction == null) {
-      reachRings = [];
+      flatRings = {};
       setImages([]);
       return;
     }
-    reachRings = [
-      for (final r in [0, 1]) reserveReachOutline(prediction.landings.where((l) => l.reserve == r).toList())
-    ].nonNulls.toList();
+    flatRings = {
+      for (final r in [0, 1])
+        if (reserveReachOutline(prediction.landings.where((l) => l.reserve == r).toList()) case final ring?) r: ring
+    };
     // Whole range and lower third, per reserve
     GlideRange? zoneOf(Iterable<ReserveLanding> landings, int reserve) {
       final mine = landings.where((l) => l.reserve == reserve).toList();
@@ -183,6 +193,11 @@ class _AcroReserveLayerState extends State<AcroReserveLayer> {
     final me = myTelemetry.geo?.latlng;
     final color = settingsMgr.acroReserve1Color.value;
     final textColor = color.computeLuminance() > 0.4 ? Colors.black : Colors.white;
+    // Over the terrain once it's solved, flat ground until then
+    final terrain = reserveReachService.rings.value;
+    final reachRings = [
+      for (final MapEntry(key: reserve, value: flat) in flatRings.entries) ...terrain[reserve] ?? [flat]
+    ];
     return Stack(fit: StackFit.expand, children: [
       if (images.isNotEmpty)
         MobileLayerTransformer(

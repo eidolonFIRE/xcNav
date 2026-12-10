@@ -314,6 +314,9 @@ class ReserveLanding {
   /// 0 for a reserve that only drifts.
   final double reach;
 
+  /// Forward speed of the reserve (m/s). 0 for one that only drifts.
+  final double speed;
+
   /// In the lowest third of the run, where landing near the acro waypoint matters most
   final bool lowerThird;
 
@@ -325,6 +328,7 @@ class ReserveLanding {
       required this.landAt,
       required this.radius,
       this.reach = 0,
+      this.speed = 0,
       required this.lowerThird});
 }
 
@@ -402,6 +406,7 @@ ReservePrediction? predictReserveLandings(
           landAt: offsetMeters(from, east, north),
           radius: reserveSpotBase + reserveSpotGrowth * driftDist,
           reach: speed * throwHeight / rate,
+          speed: speed,
           lowerThird: lowerThird));
       if (lowerThird) {
         sumEast += east;
@@ -455,6 +460,187 @@ List<LatLng>? reserveReachOutline(List<ReserveLanding> landings) {
     hull.removeLast();
   }
   return [for (final p in hull) offsetMeters(origin, p.$1, p.$2), offsetMeters(origin, hull.first.$1, hull.first.$2)];
+}
+
+// --------------------------------------------------------------------------------------------
+// Steerable reach over terrain
+// --------------------------------------------------------------------------------------------
+
+/// Throws solved over terrain for each steerable reserve, spread from now down to the hard deck
+const int reserveTerrainThrows = 7;
+
+/// Most cells per side of the combined reach grid
+const int _reachMaxCells = 400;
+
+/// One throw to solve over terrain: the ground around the throw point and the reserve's glide from it.
+typedef ReserveReachJob = (GlideGrid, GlideRangeParams);
+
+/// The reserve's glide from [l]'s throw point, flown at its forward speed through the wind at each altitude.
+///
+/// [groundRef] is the ground (meters MSL) that throw heights are measured from. [windAt] takes meters above it.
+/// The glide ends where it meets the ground below, so higher ground ends it sooner and valleys let it go farther.
+GlideRangeParams reserveGlideParams(ReserveLanding l, {required double groundRef, required WindAt windAt}) {
+  final alt = groundRef + l.throwHeight;
+  // Glides can end in valleys below the reference ground
+  final profile = WindProfile.sample((a) => windAt(a - groundRef) ?? (east: 0.0, north: 0.0),
+      bottom: groundRef - 500, top: alt + 15);
+  final here = profile.at(alt);
+  return GlideRangeParams(
+      alt: alt,
+      glideRatio: l.speed / l.rate,
+      margin: 0,
+      wind: GlideWind(
+          airspeed: l.speed,
+          windSpd: sqrt(here.east * here.east + here.north * here.north),
+          windHdg: atan2(here.east, here.north)),
+      windProfile: profile);
+}
+
+/// How far the grid for [l]'s throw should reach (meters): farthest it could go over flat ground, downwind, with room
+/// for valleys.
+double reserveGridRadius(ReserveLanding l, GlideRangeParams params) {
+  final maxWind = max(params.wind?.windSpd ?? 0, params.windProfile?.maxSpeed ?? 0);
+  final drift = metersBetween(l.throwAt, l.landAt);
+  final reach = sqrt(drift.east * drift.east + drift.north * drift.north) + l.reach;
+  return (max(reach, (l.speed + maxWind) * l.throwHeight / l.rate) * 1.4 + 2 * glideMinCellSize)
+      .clamp(glideMinRadius, glideMaxRadius)
+      .toDouble();
+}
+
+/// The throws of one steerable reserve to solve over terrain: up to [reserveTerrainThrows], always the first and last.
+List<ReserveLanding> reserveTerrainThrowsOf(List<ReserveLanding> landings) {
+  final steerable = landings.where((l) => l.speed > 0 && l.throwHeight > 0).toList();
+  if (steerable.length <= reserveTerrainThrows) return steerable;
+  return [
+    for (int i = 0; i < reserveTerrainThrows; i++)
+      steerable[(i * (steerable.length - 1) / (reserveTerrainThrows - 1)).round()]
+  ];
+}
+
+class ReserveReach {
+  /// Closed outlines of everywhere the reserve could be steered to (the last point repeats the first). More than one
+  /// when terrain splits the area.
+  final List<List<LatLng>> rings;
+
+  /// Some glides were cut short because the ground isn't loaded yet, so the area is too small.
+  final bool hasUnknown;
+
+  const ReserveReach({required this.rings, required this.hasUnknown});
+}
+
+/// Solve each throw over its terrain and outline everywhere any of them reaches. Runs in the background.
+ReserveReach solveReserveReach(List<ReserveReachJob> jobs) {
+  final ranges = [for (final (grid, params) in jobs) solveGlideRange(grid, params)];
+  if (ranges.isEmpty) return const ReserveReach(rings: [], hasUnknown: false);
+
+  // One grid covering them all
+  double south = double.infinity, north = -double.infinity, west = double.infinity, east = -double.infinity;
+  double cellSize = double.infinity;
+  for (final r in ranges) {
+    final b = r.grid.bounds;
+    south = min(south, b.south);
+    north = max(north, b.north);
+    west = min(west, b.west);
+    east = max(east, b.east);
+    cellSize = min(cellSize, r.grid.cellSize);
+  }
+  final origin = LatLng((south + north) / 2, (west + east) / 2);
+  final span = metersBetween(LatLng(south, west), LatLng(north, east));
+  final reach = max(span.east.abs(), span.north.abs()) / 2;
+  cellSize = max(cellSize, 2 * reach / _reachMaxCells);
+  final halfSize = max(1, (reach / cellSize).ceil());
+  final n = 2 * halfSize + 1;
+  final grid = GlideGrid(origin: origin, cellSize: cellSize, halfSize: halfSize, ground: Float32List(n * n));
+
+  final inside = Uint8List(n * n);
+  for (int row = 0; row < n; row++) {
+    for (int col = 0; col < n; col++) {
+      final center = grid.cellCenter(row, col);
+      for (final range in ranges) {
+        final g = range.grid;
+        final m = metersBetween(g.origin, center);
+        final r = g.halfSize - (m.north / g.cellSize).round();
+        final c = g.halfSize + (m.east / g.cellSize).round();
+        if (r >= 0 && c >= 0 && r < g.size && c < g.size && range.isReachable(r, c)) {
+          inside[row * n + col] = 1;
+          break;
+        }
+      }
+    }
+  }
+  return ReserveReach(rings: outlineCells(grid, inside), hasUnknown: ranges.any((r) => r.hasUnknown));
+}
+
+/// Closed outlines around the cells of [grid] marked 1 in [inside] (marching squares through the cell centers).
+List<List<LatLng>> outlineCells(GlideGrid grid, Uint8List inside) {
+  final n = grid.size;
+  // Padded by one outside cell on every side, so every outline closes. p, q are padded row and column.
+  bool at(int p, int q) => p >= 1 && q >= 1 && p <= n && q <= n && inside[(p - 1) * n + (q - 1)] == 1;
+  final w = n + 2;
+  // Points sit halfway along the line between two cell centers: across (q to q+1) or down (p to p+1)
+  int across(int p, int q) => (p * w + q) * 2;
+  int down(int p, int q) => (p * w + q) * 2 + 1;
+
+  final links = <int, List<int>>{};
+  void link(int a, int b) {
+    links.putIfAbsent(a, () => []).add(b);
+    links.putIfAbsent(b, () => []).add(a);
+  }
+
+  for (int p = 0; p <= n; p++) {
+    for (int q = 0; q <= n; q++) {
+      final top = across(p, q), bottom = across(p + 1, q), left = down(p, q), right = down(p, q + 1);
+      final c = (at(p, q) ? 8 : 0) | (at(p, q + 1) ? 4 : 0) | (at(p + 1, q + 1) ? 2 : 0) | (at(p + 1, q) ? 1 : 0);
+      switch (c) {
+        case 1 || 14:
+          link(left, bottom);
+        case 2 || 13:
+          link(bottom, right);
+        case 3 || 12:
+          link(left, right);
+        case 4 || 11:
+          link(top, right);
+        case 6 || 9:
+          link(top, bottom);
+        case 7 || 8:
+          link(top, left);
+        case 5:
+          link(top, right);
+          link(left, bottom);
+        case 10:
+          link(top, left);
+          link(bottom, right);
+      }
+    }
+  }
+
+  LatLng pointOf(int id) {
+    final cell = id ~/ 2;
+    final p = cell ~/ w, q = cell % w;
+    final isDown = id.isOdd;
+    final row = p - 1 + (isDown ? 0.5 : 0.0);
+    final col = q - 1 + (isDown ? 0.0 : 0.5);
+    return offsetMeters(grid.origin, (col - grid.halfSize) * grid.cellSize, (grid.halfSize - row) * grid.cellSize);
+  }
+
+  final rings = <List<LatLng>>[];
+  final seen = <int>{};
+  for (final start in links.keys) {
+    if (seen.contains(start)) continue;
+    final ring = <LatLng>[];
+    int? prev;
+    int here = start;
+    while (true) {
+      seen.add(here);
+      ring.add(pointOf(here));
+      final next = links[here]!.firstWhere((x) => x != prev && !seen.contains(x), orElse: () => -1);
+      if (next < 0) break;
+      prev = here;
+      here = next;
+    }
+    if (ring.length >= 3) rings.add([...ring, ring.first]);
+  }
+  return rings;
 }
 
 /// Cell size limits for the landing zone raster (meters)
