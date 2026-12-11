@@ -24,6 +24,7 @@ import 'package:xcnav/models/fuel_report.dart';
 import 'package:xcnav/datadog.dart' as dd;
 
 // --- Models
+import 'package:xcnav/models/baro_anchor.dart';
 import 'package:xcnav/models/geo.dart';
 import 'package:xcnav/models/geoid.dart';
 import 'package:xcnav/models/gps_jump_filter.dart';
@@ -151,6 +152,15 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
       _externalBaroTime != null && clock.now().difference(_externalBaroTime!) < externalSensorTimeout;
   bool get externalGpsActive =>
       _externalGpsTime != null && clock.now().difference(_externalGpsTime!) < externalSensorTimeout;
+
+  /// Keeps the barometer's reference pressure tied to GPS altitude (not while maneuvering).
+  final BaroAnchor baroAnchor = BaroAnchor();
+
+  /// At this g or more the barometer reference stops following GPS, and stays paused until g has been below it for
+  /// [anchorResumeAfter]. Simulated on the 2026-11-07 flights (phone GPS altitude lagging ~7 s in dives), this took the
+  /// reading at the hard deck in a spiral from 560 ft too high to under 200 ft, without losing accuracy in level flight.
+  static const double anchorPauseG = 1.5;
+  static const anchorResumeAfter = Duration(seconds: 10);
 
   final GeolocatorPlatform _geolocatorPlatform = GeolocatorPlatform.instance;
   Stream<Position>? positionStream;
@@ -370,6 +380,17 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     if (!externalBaroActive) debugPrint("Using external barometer ($pressure hPa)");
     _externalBaroTime = clock.now();
     _handleBaro(BarometerEvent(pressure, clock.now()), vario: vario);
+  }
+
+  /// Hard maneuvering (g at [anchorPauseG] or more within [anchorResumeAfter]): GPS altitude lags, so the barometer
+  /// reference doesn't follow it.
+  bool get anchorPaused {
+    final cutoff = clock.now().subtract(anchorResumeAfter).millisecondsSinceEpoch;
+    for (final g in gForceRecord.reversed) {
+      if (g.time < cutoff) break;
+      if (g.value >= anchorPauseG) return true;
+    }
+    return false;
   }
 
   DateTime _externalIgnoredLogged = DateTime(0);
@@ -777,18 +798,19 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
 
     recordGeo.add(geo!);
 
-    // Drift barometric ambient toward GPS altitude
-    if (inFlight) {
-      // adjust slowly
-      final target = snapBarometerToGpsAlt(geo!.altGps);
-      final current = baroAmbient?.pressure ?? target.pressure;
-      final mixed = (current) + (target.pressure - current) * 0.1;
-      baroAmbient = BarometerEvent(mixed, target.timestamp);
-    } else {
-      // snap to GPS altitude
-      //debugPrint("Snapping ambient pressure to gps altitude. ${unitConverters[UnitType.distFine]!(geo!.altGps)}");
-      baroAmbient = snapBarometerToGpsAlt(geo!.altGps);
+    // Tie the barometer's reference pressure to GPS altitude: snap on the ground, slowly in flight, and not while
+    // maneuvering (see BaroAnchor)
+    if (baro != null) {
+      if (inFlight) {
+        baroAnchor.onFlight(geo!.time, geo!.altGps, baro!.pressure, maneuvering: anchorPaused);
+      } else {
+        baroAnchor.onGround(geo!.time, geo!.altGps, baro!.pressure);
+      }
     }
+    final ambient = baroAnchor.ambient;
+    baroAmbient = ambient != null && baro != null
+        ? BarometerEvent(ambient, clock.now())
+        : snapBarometerToGpsAlt(geo!.altGps);
 
     // --- In-Flight detector
     if (globalContext != null && settingsMgr.autoRecordFlight.value) {
