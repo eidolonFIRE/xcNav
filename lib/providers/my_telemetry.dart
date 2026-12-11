@@ -246,6 +246,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
 
     assert(globalContext != null, "globalContext in MyTelemetry instance hasn't been set yet!");
 
+    settingsMgr.gpsUpdateInterval.listenable.removeListener(_restartGpsService);
+    settingsMgr.gpsUpdateInterval.listenable.addListener(_restartGpsService);
+
     if (flightEvent.hasListener) {
       flightEvent.close();
       flightEvent = StreamController<FlightEvent>();
@@ -571,6 +574,14 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
       });
 
       debugPrint('Listening for position updates RESUMED');
+    }
+  }
+
+  /// Apply a new GPS update interval right away, if GPS is running.
+  void _restartGpsService() {
+    if (_positionStreamSubscription != null && globalContext != null) {
+      _stopGpsService();
+      _startGpsService(globalContext!);
     }
   }
 
