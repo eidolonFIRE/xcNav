@@ -1,5 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:xcnav/models/climb_stats.dart';
 import 'package:xcnav/models/flight_log.dart';
 import 'package:xcnav/models/fuel_report.dart';
 import 'package:xcnav/units.dart';
@@ -8,9 +9,38 @@ class LogSummary extends StatelessWidget {
   LogSummary({
     super.key,
     required this.log,
+    this.onClimbSelected,
   });
 
   final FlightLog log;
+
+  /// A best climb row was tapped: show that stretch.
+  final void Function(DateTimeRange range)? onClimbSelected;
+
+  /// A best climb row: tap it to see that stretch on the altitude chart.
+  Widget climbRow(String title, Duration window, double rate) {
+    final best = logBestClimb(log, window: window);
+    final onTap = onClimbSelected;
+    return InkWell(
+      onTap: best == null || onTap == null
+          ? null
+          : () => onTap(DateTimeRange(
+              start: DateTime.fromMillisecondsSinceEpoch(best.start),
+              end: DateTime.fromMillisecondsSinceEpoch(best.end))),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text.rich(TextSpan(children: [
+          TextSpan(text: title),
+          if (best != null && onTap != null)
+            const WidgetSpan(child: Icon(Icons.zoom_in, size: 18, color: Colors.yellowAccent)),
+        ])),
+        Text.rich(
+          richValue(UnitType.vario, rate, decimals: 1, unitStyle: unitStyle),
+          textAlign: TextAlign.end,
+        ),
+      ]),
+    );
+  }
+
   final dateFormat = DateFormat("h:mm a");
   static const unitStyle = TextStyle(color: Colors.grey, fontSize: 12);
 
@@ -76,13 +106,11 @@ class LogSummary extends StatelessWidget {
                 textAlign: TextAlign.end,
               ),
             ]),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text("log_summary.Best 30sec Climb".tr()),
-              Text.rich(
-                richValue(UnitType.vario, log.bestClimb, decimals: 1, unitStyle: unitStyle),
-                textAlign: TextAlign.end,
-              ),
-            ]),
+            // Best climbs, tap to see them
+            climbRow("log_summary.Best 30sec Climb".tr(), const Duration(seconds: 30), log.bestClimb),
+            for (final minutes in const [1, 3])
+              climbRow("Best $minutes min Climb", Duration(minutes: minutes),
+                  logBestClimb(log, window: Duration(minutes: minutes))?.rate ?? 0),
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               Text.rich(TextSpan(children: [
                 WidgetSpan(

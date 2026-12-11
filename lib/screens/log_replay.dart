@@ -44,6 +44,9 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
   bool mapReady = false;
   MapTileSrc mapTileSrc = MapTileSrc.topo;
   bool hideWaypoints = false;
+
+  /// Best climb bands on the altitude chart, shown once a best climb is tapped in the summary
+  bool showBestClimbs = false;
   double mapOpacity = 1.0;
   ValueNotifier<DateTime?> selectedTime = ValueNotifier(null);
 
@@ -649,7 +652,17 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
                     // --- Summary
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 10, 10, 10),
-                      child: LogSummary(log: log),
+                      // Tapping a best climb shows it on the altitude chart
+                      child: LogSummary(
+                          log: log,
+                          onClimbSelected: (range) {
+                            setState(() {
+                              showBestClimbs = true;
+                              logView.timeRange = range;
+                              setChartTransform(range);
+                            });
+                            tabController.animateTo(1);
+                          }),
                     ),
 
                     // --- Elevation Plot
@@ -663,6 +676,8 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
                           },
                           onSelectedTime: selectTime,
                           transformController: chartTransformController,
+                          showBestClimbs: showBestClimbs,
+                          onHideBestClimbs: () => setState(() => showBestClimbs = false),
                         )),
 
                     // --- Speed Histogram
