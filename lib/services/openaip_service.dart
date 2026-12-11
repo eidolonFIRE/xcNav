@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:xcnav/models/airport_info.dart';
 import 'package:xcnav/models/airspace.dart';
 import 'package:xcnav/secrets.dart';
 import 'package:xcnav/services/openaip_store.dart';
+import 'package:xcnav/services/openaip_tiles.dart';
 import 'package:xcnav/util.dart';
 
 /// Loads airspace and airports around the pilot from the OpenAIP core API (v2).
@@ -72,6 +74,9 @@ class OpenAipService with ChangeNotifier {
   LatLng? _loadedCenter;
   bool _busy = false;
 
+  /// The last core API request was refused outright (403), so read the vector map tiles instead
+  bool _coreBlocked = false;
+
   /// Don't download before this. (Persisted so app restarts don't hammer the API after a failure.)
   DateTime? _nextAttempt;
   Duration _retryDelay = retryInterval;
@@ -124,8 +129,15 @@ class OpenAipService with ChangeNotifier {
       final client = _client ?? http.Client();
       try {
         // One after the other, to go easy on the API rate limit.
-        final fetchedAirspaces = await fetchAirspaces(center, client: client);
-        final fetchedAirports = fetchedAirspaces != null ? await fetchAirports(center, client: client) : null;
+        var fetchedAirspaces = await fetchAirspaces(center, client: client);
+        var fetchedAirports = fetchedAirspaces != null ? await fetchAirports(center, client: client) : null;
+        // The core API blocks area queries now (403), but the vector map tiles carry the same data
+        if ((fetchedAirspaces == null || fetchedAirports == null) && _coreBlocked) {
+          final fromTiles = await fetchOpenAipTiles(LatLngBoundsSimple.around(center, fetchRadius),
+              apiKey: apiKey, client: client);
+          fetchedAirspaces = fromTiles?.airspaces;
+          fetchedAirports = fromTiles?.airports;
+        }
         if (fetchedAirspaces == null || fetchedAirports == null) {
           _backOff();
         } else {
@@ -173,6 +185,29 @@ class OpenAipService with ChangeNotifier {
     }).catchError((err, trace) {
       error("Couldn't save OpenAIP retry time", errorMessage: err.toString(), errorStackTrace: trace);
     });
+  }
+
+  /// Download airspace and airports for an offline map area (and at least [fetchRadius] around its middle, so
+  /// the saved area counts as a fresh download there). True when saved.
+  Future<bool> downloadArea(LatLngBoundsSimple area) async {
+    if (!_hasKey) return false;
+    final center = LatLng((area.north + area.south) / 2, (area.east + area.west) / 2);
+    final around = LatLngBoundsSimple.around(center, fetchRadius);
+    final bounds = LatLngBoundsSimple(max(area.north, around.north), min(area.south, around.south),
+        max(area.east, around.east), min(area.west, around.west));
+    final fetched = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: _client);
+    if (fetched == null) return false;
+    debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
+    store.putDownload(
+        center: center,
+        // Old items are only dropped inside this circle, so keep it inside what was downloaded
+        radius: min(latlngCalc.distance(center, LatLng(bounds.north, center.longitude)),
+            latlngCalc.distance(center, LatLng(center.latitude, bounds.east))),
+        downloadedAt: clock.now(),
+        airspaces: fetched.airspaces,
+        airports: fetched.airports);
+    if (_loadedCenter != null) _load(_loadedCenter!);
+    return true;
   }
 
   /// Pull cached items around [center] from the database
@@ -228,6 +263,7 @@ class OpenAipService with ChangeNotifier {
           response = await httpClient.get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"});
         }
         if (response.statusCode != 200) {
+          _coreBlocked = response.statusCode == 403;
           if (response.statusCode == 429) {
             final seconds = int.tryParse(response.headers["retry-after"] ?? "");
             if (seconds != null) _retryAfter = Duration(seconds: seconds);

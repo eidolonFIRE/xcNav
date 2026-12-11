@@ -6,7 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:xcnav/datadog.dart';
 import 'package:xcnav/map_service.dart';
+import 'package:xcnav/models/airspace.dart' show LatLngBoundsSimple;
 import 'package:xcnav/models/offline_area.dart';
+import 'package:xcnav/services/openaip_service.dart';
 
 class OfflineProgress {
   final String areaId;
@@ -214,6 +216,11 @@ class OfflineMapService with ChangeNotifier {
           area.completedJobs.add(job.key);
           await _save();
         }
+      }
+
+      // Airspace and airports for the area too, with floors and ceilings for the side view
+      if (!_stopRequested && !await openAipService.downloadArea(LatLngBoundsSimple.fromPoints(area.outline))) {
+        debugPrint("Offline maps: airspace for ${area.id} didn't download");
       }
     } catch (e, trace) {
       error("Offline maps: download failed", errorMessage: e.toString(), errorStackTrace: trace);
