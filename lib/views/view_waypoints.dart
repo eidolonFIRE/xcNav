@@ -23,6 +23,7 @@ import 'package:xcnav/dialogs/edit_waypoint.dart';
 
 // --- Models
 import 'package:xcnav/models/waypoint.dart';
+import 'package:xcnav/services/windy_link.dart';
 
 class ViewWaypoints extends StatefulWidget {
   const ViewWaypoints({super.key});
@@ -311,7 +312,7 @@ class ViewWaypointsState extends State<ViewWaypoints> {
                       ),
                     ]),
                     endActionPane: ActionPane(
-                      extentRatio: 0.3,
+                      extentRatio: 0.45,
                       motion: const ScrollMotion(),
                       children: [
                         SlidableAction(
@@ -356,7 +357,14 @@ class ViewWaypointsState extends State<ViewWaypoints> {
                           icon: Icons.playlist_add,
                           backgroundColor: Colors.grey.shade400,
                           foregroundColor: Colors.black,
-                        )
+                        ),
+                        SlidableAction(
+                          onPressed: (e) => openWindyForecast(items[i]),
+                          icon: Icons.air,
+                          label: "Windy",
+                          backgroundColor: Colors.red.shade700,
+                          foregroundColor: Colors.white,
+                        ),
                       ],
                     ),
                     child: WaypointCard(
