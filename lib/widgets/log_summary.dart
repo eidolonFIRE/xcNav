@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:xcnav/models/flight_log.dart';
+import 'package:xcnav/models/fuel_report.dart';
 import 'package:xcnav/units.dart';
 
 class LogSummary extends StatelessWidget {
@@ -14,6 +15,13 @@ class LogSummary extends StatelessWidget {
   static const unitStyle = TextStyle(color: Colors.grey, fontSize: 12);
 
   final scrollController = ScrollController();
+
+  /// Altitude gained per unit of fuel burned, in the pilot's units. "?" with no fuel burned.
+  static String altPerFuel(FuelStat stat) => stat.amount > 0
+      ? (unitConverters[UnitType.distFine]!(stat.altGained) / unitConverters[UnitType.fuel]!(stat.amount))
+          .round()
+          .toString()
+      : "?";
 
   @override
   Widget build(BuildContext context) {
@@ -135,6 +143,15 @@ class LogSummary extends StatelessWidget {
                               decimals: 1) ??
                           "?"),
                   TextSpan(text: fuelEffStr, style: unitStyle)
+                ]))
+              ]),
+            if (showFuelStats)
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text("Alt Gain per Fuel"),
+                Text.rich(TextSpan(children: [
+                  TextSpan(text: altPerFuel(log.fuelReportController.getSumFuelStat(log.samples)!)),
+                  TextSpan(
+                      text: " ${getUnitStr(UnitType.distFine)}/${getUnitStr(UnitType.fuel)}", style: unitStyle)
                 ]))
               ]),
           ]),
