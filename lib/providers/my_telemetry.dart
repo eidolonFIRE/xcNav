@@ -147,6 +147,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   DateTime? _externalBaroTime;
   DateTime? _externalGpsTime;
 
+  /// Source of the latest GPS fix (null before the first)
+  bool? _gpsExternal;
+
   bool get externalBaroActive =>
       _externalBaroTime != null && clock.now().difference(_externalBaroTime!) < externalSensorTimeout;
   bool get externalGpsActive =>
@@ -394,7 +397,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     }
     if (!externalGpsActive) debugPrint("Using external GPS (${position.latitude}, ${position.longitude})");
     _externalGpsTime = clock.now();
-    handleGeoUpdate(globalContext!, position);
+    handleGeoUpdate(globalContext!, position, external: true);
   }
 
   /// G-force is only recorded in flight, so the IMU only runs in flight to save battery.
@@ -540,7 +543,8 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   }
 
   /// Do all the things with a GPS update
-  void handleGeoUpdate(BuildContext context, Position position, {bool bypassRecording = false}) {
+  /// [external]: the fix came from an external (BLE) GPS.
+  void handleGeoUpdate(BuildContext context, Position position, {bool bypassRecording = false, bool external = false}) {
     final client = Provider.of<Client>(context, listen: false);
     final group = Provider.of<Group>(context, listen: false);
     final adsb = Provider.of<ADSB>(context, listen: false);
@@ -559,7 +563,8 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     }
 
     if (position.latitude != 0.0 || position.longitude != 0.0) {
-      final accepted = updateGeo(position, bypassRecording: settingsMgr.groundMode.value || bypassRecording);
+      final accepted =
+          updateGeo(position, bypassRecording: settingsMgr.groundMode.value || bypassRecording, external: external);
 
       if (accepted && geo != null) {
         if (!settingsMgr.groundMode.value || settingsMgr.groundModeTelem.value) {
@@ -745,7 +750,8 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   }
 
   /// Returns false if the fix was rejected as a physically impossible jump.
-  bool updateGeo(Position position, {bool bypassRecording = false}) {
+  /// [external]: the fix came from an external (BLE) GPS.
+  bool updateGeo(Position position, {bool bypassRecording = false, bool external = false}) {
     gpsFix.value = GpsFixQuality(accuracy: position.accuracy, time: clock.now());
     final verdict = gpsJumpFilter.check(geo, position);
     if (verdict == GpsFixVerdict.reject) {
@@ -756,15 +762,19 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     if (reanchor) {
       debugPrint("Re-anchoring GPS after repeated rejected fixes.");
     }
+    // Two GPS receivers disagree by meters and their clocks by a fraction of a second, so a fix from the other one
+    // can't give speed / heading against the last.
+    final switched = _gpsExternal != null && _gpsExternal != external;
+    _gpsExternal = external;
 
     geoPrev = geo;
     // When re-anchoring, don't derive speed/heading from the jump.
-    geo = Geo.fromPosition(position, reanchor ? null : geoPrev, baro, baroAmbient,
+    geo = Geo.fromPosition(position, (reanchor || switched) ? null : geoPrev, baro, baroAmbient,
         forceGpsAltitude: settingsMgr.forceGpsAltitude.value);
 
     if (baro == null || settingsMgr.forceGpsAltitude.value) {
       // Use GPS-based vario when barometer unavailable or GPS-only mode enabled
-      if (geoPrev != null && !reanchor) {
+      if (geoPrev != null && !reanchor && !switched) {
         final vario = (geo!.alt - geoPrev!.alt) / (geo!.time - geoPrev!.time) * 1000;
         if (vario.isFinite) {
           varioSmooth.value = varioSmooth.value * 0.8 + vario * 0.2;
