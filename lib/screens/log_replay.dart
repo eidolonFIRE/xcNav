@@ -131,6 +131,18 @@ class _LogReplayState extends State<LogReplay> with SingleTickerProviderStateMix
     windowHeight = MediaQuery.of(context).size.height;
     if (mainDividerPosition < 0) {
       mainDividerPosition = (windowHeight - 80) * 0.5;
+      // Shrink the map so the whole summary shows without scrolling
+      if (logLoaded) {
+        final media = MediaQuery.of(context);
+        final spare = windowHeight -
+            media.padding.top -
+            media.padding.bottom -
+            kToolbarHeight -
+            30 - // divider handle
+            72 - // tab bar (icon and text tabs)
+            LogSummary.heightFor(log, media.textScaler);
+        mainDividerPosition = max(80, min(mainDividerPosition, spare));
+      }
     }
     super.didChangeDependencies();
   }

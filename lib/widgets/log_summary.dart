@@ -53,6 +53,15 @@ class LogSummary extends StatelessWidget {
           .toString()
       : "?";
 
+  /// Height that shows every row of [log]'s summary without scrolling, including the log screen's padding around it.
+  static double heightFor(FlightLog log, TextScaler textScaler) {
+    final showFuelStats = log.fuelReportController.getSumFuelStat(log.samples) != null;
+    final rows = 10 + (showFuelStats ? 3 : 0); // With the 1 and 3 min climbs, and alt gain per fuel
+    final dividers = 2 + (showFuelStats ? 1 : 0);
+    // Rows are 16 px text at 1.5 line height; 20 px padding around; a little to spare
+    return rows * textScaler.scale(16) * 1.5 + dividers * 10 + 20 + 8;
+  }
+
   @override
   Widget build(BuildContext context) {
     final showFuelStats = log.fuelReportController.getSumFuelStat(log.samples) != null;
