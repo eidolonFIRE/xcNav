@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:collection/collection.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:xcnav/models/acro.dart';
+import 'package:xcnav/models/acro_log.dart';
 import 'package:xcnav/models/log_view.dart';
 import 'package:xcnav/peak_detector.dart';
 import 'package:xcnav/units.dart';
@@ -11,13 +13,17 @@ import 'package:xcnav/util.dart';
 class GForcePages extends StatelessWidget {
   final void Function(int page) onPageChanged;
   final void Function(double? time)? onSelectedTime;
+
+  /// An acro run's dot was tapped
+  final void Function(AcroRun run)? onAcroRunSelected;
   final LogView logView;
   const GForcePages(
       {super.key,
       required this.onPageChanged,
       required this.transformController,
       required this.logView,
-      this.onSelectedTime});
+      this.onSelectedTime,
+      this.onAcroRunSelected});
   final TransformationController transformController;
 
   @override
@@ -72,6 +78,8 @@ class GForcePages extends StatelessWidget {
                       LineChartData(
                           minY: 0,
                           maxY: maxInt.toDouble(),
+                          // Acro runs in green
+                          rangeAnnotations: acroRangeAnnotations(logView.log),
                           lineTouchData: LineTouchData(
                             touchSpotThreshold: 20,
                             touchTooltipData: LineTouchTooltipData(getTooltipItems: (List<LineBarSpot> touchedSpots) {
@@ -275,30 +283,28 @@ class GForcePages extends StatelessWidget {
           child: ListenableBuilder(
               listenable: logView,
               builder: (context, _) {
-                final page = nearestIndex(
-                    logView.log.gForceEvents
-                        .map((e) => e.timeRange.start.millisecondsSinceEpoch + e.timeRange.duration.inMilliseconds / 2)
-                        .toList(),
+                // G-force events and acro runs (red outline), in time order
+                final dots = gForceDots(logView.log,
+                    onEvent: onPageChanged, onAcroRun: (run) => onAcroRunSelected?.call(run));
+                final page = nearestIndex(dots.map((d) => d.center).toList(),
                     logView.timeRange.start.millisecondsSinceEpoch + logView.timeRange.duration.inMilliseconds / 2);
+                final double size = dots.length > 16 ? 14 : (dots.length > 10 ? 20 : 30);
                 return Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: logView.log.gForceEvents
-                        .mapIndexed((i, e) => Listener(
-                            onPointerDown: (_) => onPageChanged(i),
+                    children: dots
+                        .mapIndexed((i, d) => Listener(
+                            onPointerDown: (_) => d.onTap(),
                             child: Container(
-                              width: logView.log.gForceEvents.length > 10 ? 20 : 30,
-                              height: logView.log.gForceEvents.length > 10 ? 20 : 30,
+                              width: size,
+                              height: size,
                               decoration: BoxDecoration(
                                 border: Border.all(color: Colors.white, width: i == page ? 3 : 0),
                                 color: gradientInterp(
-                                    const <Color>[Colors.green, Colors.amber, Colors.red],
-                                    const [2, 4, 7],
-                                    logView.log.gForceSamples
-                                        .sublist(logView.log.gForceEvents[i].gForceIndeces.start,
-                                            logView.log.gForceEvents[i].gForceIndeces.end)
-                                        .map((e) => e.value)
-                                        .max),
+                                    const <Color>[Colors.green, Colors.amber, Colors.red], const [2, 4, 7], d.maxG),
                                 borderRadius: const BorderRadius.all(Radius.circular(8)),
+                                boxShadow: d.acro
+                                    ? [BoxShadow(color: Colors.redAccent, spreadRadius: i == page ? 3.5 : 2.5)]
+                                    : null,
                               ),
                             )))
                         .toList());

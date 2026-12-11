@@ -1,6 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:xcnav/models/acro_log.dart';
 import 'package:xcnav/models/flight_log.dart';
+import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/units.dart';
 
 class LogSummary extends StatelessWidget {
@@ -18,6 +20,7 @@ class LogSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showFuelStats = log.fuelReportController.getSumFuelStat(log.samples) != null;
+    final acro = acroLogStats(log, hardDeck: settingsMgr.acroHardDeck.value);
     return DefaultTextStyle.merge(
       style: const TextStyle(fontSize: 16, height: 1.5),
       child: Scrollbar(
@@ -89,6 +92,16 @@ class LogSummary extends StatelessWidget {
                 textAlign: TextAlign.end,
               ),
             ]),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text.rich(TextSpan(children: [
+                WidgetSpan(child: Transform.flip(flipY: true, child: Icon(Icons.show_chart, size: 20))),
+                TextSpan(text: "Total Acro Elev")
+              ])),
+              Text.rich(
+                richValue(UnitType.distFine, acro.elevLost, decimals: 0, unitStyle: unitStyle),
+                textAlign: TextAlign.end,
+              ),
+            ]),
             const Divider(
               height: 10,
             ),
@@ -103,6 +116,17 @@ class LogSummary extends StatelessWidget {
               Text("log_summary.Duration_2G".tr()),
               Text.rich(
                 richMinSec(duration: log.durationOver2G, unitStyle: unitStyle),
+                textAlign: TextAlign.end,
+              ),
+            ]),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text("Acro Runs"),
+              Text("${acro.count}", textAlign: TextAlign.end),
+            ]),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text("Acro Duration"),
+              Text.rich(
+                richMinSec(duration: acro.duration, unitStyle: unitStyle),
                 textAlign: TextAlign.end,
               ),
             ]),
