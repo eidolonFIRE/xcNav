@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:xcnav/dem_service.dart';
 import 'package:xcnav/models/geo.dart';
 import 'package:xcnav/models/glide_range.dart';
+import 'package:xcnav/models/wind_table.dart';
 import 'package:xcnav/providers/wind.dart';
 import 'package:xcnav/util.dart';
 
@@ -61,11 +62,13 @@ class GlideRangeService {
 
   /// Recompute if the pilot has moved enough since the last run.
   ///
-  /// [margin] is meters. [defaultRatio] is used in [GlideRangeMode.always] when not on a glide.
+  /// [margin] is meters. [defaultRatio] is used in [GlideRangeMode.always] when not on a glide. [windTable] (recent
+  /// bands only) gives the wind by altitude where it was measured; [wind] fills in elsewhere.
   void update(Geo? geo,
       {required double vario,
       required double speed,
       WindSolveResult? wind,
+      WindTable? windTable,
       required GlideRangeMode mode,
       required double defaultRatio,
       required double margin}) {
@@ -87,11 +90,8 @@ class GlideRangeService {
     _lastRatio = glideRatio;
     _lastTilesLoaded = tilesLoaded();
 
-    final params = GlideRangeParams(
-        alt: geo.alt,
-        glideRatio: glideRatio,
-        margin: margin,
-        wind: wind == null ? null : GlideWind(airspeed: wind.airspeed, windSpd: wind.windSpd, windHdg: wind.windHdg));
+    final params = glideParams(
+        alt: geo.alt, ground: ground, glideRatio: glideRatio, margin: margin, wind: wind, windTable: windTable);
 
     _busy = true;
     _run(geo.latlng, params.initialRadius(geo.alt - ground), params).whenComplete(() => _busy = false);
@@ -124,6 +124,39 @@ class GlideRangeService {
       debugPrint("Glide range failed: $err\n$trace");
     }
   }
+}
+
+/// Glide parameters from the live [wind] and the [windTable].
+///
+/// With a wind table, the wind at each altitude is the table's where it was measured, the live wind elsewhere (or the
+/// nearest table band when there's no live wind). Airspeed is the live one, else the table's.
+GlideRangeParams glideParams(
+    {required double alt,
+    required double ground,
+    required double glideRatio,
+    required double margin,
+    WindSolveResult? wind,
+    WindTable? windTable}) {
+  final live = wind == null ? null : GlideWind(airspeed: wind.airspeed, windSpd: wind.windSpd, windHdg: wind.windHdg);
+  if (windTable == null || windTable.isEmpty) {
+    return GlideRangeParams(alt: alt, glideRatio: glideRatio, margin: margin, wind: live);
+  }
+  final WindVector? liveVector =
+      wind == null ? null : (east: wind.windSpd * sin(wind.windHdg), north: wind.windSpd * cos(wind.windHdg));
+  // Glides can end in valleys below the ground here
+  final profile = WindProfile.sample((a) => windTable.measuredWindAt(a) ?? liveVector ?? windTable.windAt(a)!,
+      bottom: ground - 1000, top: alt);
+  final here = profile.at(alt);
+  final airspeed = wind?.airspeed ?? windTable.airspeedAt(alt)!;
+  return GlideRangeParams(
+      alt: alt,
+      glideRatio: glideRatio,
+      margin: margin,
+      wind: GlideWind(
+          airspeed: airspeed,
+          windSpd: sqrt(here.east * here.east + here.north * here.north),
+          windHdg: atan2(here.east, here.north)),
+      windProfile: profile);
 }
 
 final glideRangeService = GlideRangeService();
