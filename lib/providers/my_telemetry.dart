@@ -798,7 +798,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
 
     recordGeo.add(geo!);
 
-    // Tie the barometer's reference pressure to GPS altitude: snap on the ground, slowly in flight, and not while
+    // Tie the barometer's reference pressure to GPS altitude: median on the ground, slowly in flight, and not while
     // maneuvering (see BaroAnchor)
     if (baro != null) {
       if (inFlight) {

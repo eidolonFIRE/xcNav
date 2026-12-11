@@ -11,12 +11,34 @@ double baroAlt(BaroAnchor anchor, double p) => altFromBaro(p, anchor.ambient);
 
 void main() {
   group("BaroAnchor on the ground", () {
-    test("snaps to the GPS altitude", () {
+    test("follows the median GPS altitude, so one bad fix can't set it", () {
       final anchor = BaroAnchor();
-      anchor.onGround(0, 100, pressure);
+      for (int i = 0; i < 20; i++) {
+        anchor.onGround(i * 1000, 100, pressure);
+      }
+      anchor.onGround(20000, 400, pressure); // a bad fix
       expect(baroAlt(anchor, pressure), closeTo(100, 0.01));
-      anchor.onGround(1000, 120, pressure);
-      expect(baroAlt(anchor, pressure), closeTo(120, 0.01));
+    });
+
+    test("forgets fixes older than the window", () {
+      final anchor = BaroAnchor(groundWindow: const Duration(seconds: 10));
+      for (int i = 0; i < 20; i++) {
+        anchor.onGround(i * 1000, 100, pressure);
+      }
+      for (int i = 20; i < 40; i++) {
+        anchor.onGround(i * 1000, 150, pressure);
+      }
+      expect(baroAlt(anchor, pressure), closeTo(150, 0.01));
+    });
+
+    test("isn't skewed by moving uphill", () {
+      final anchor = BaroAnchor();
+      // Climb 2 m/s: GPS and pressure change together, so every fix implies the same reference.
+      for (int i = 0; i < 30; i++) {
+        final alt = 100.0 + 2 * i;
+        anchor.onGround(i * 1000, alt, ambientToPressure(alt));
+      }
+      expect(baroAlt(anchor, ambientToPressure(158)), closeTo(158, 0.05));
     });
   });
 
