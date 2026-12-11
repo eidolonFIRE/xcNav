@@ -137,4 +137,29 @@ void main() {
       expect(telemetry.externalBaroActive, false);
     });
   });
+
+  test("speed and heading aren't derived across a GPS source switch", () {
+    final telemetry = MyTelemetry();
+    final t0 = DateTime(2026, 11, 7, 10);
+    Position fix(double lat, DateTime time, {double speed = 12, double heading = 90}) => Position(
+          longitude: -122,
+          latitude: lat,
+          timestamp: time,
+          accuracy: 3,
+          altitude: 500,
+          altitudeAccuracy: 1,
+          headingAccuracy: 1,
+          heading: heading,
+          speed: speed,
+          speedAccuracy: 0,
+        );
+    telemetry.updateGeo(fix(37, t0));
+    telemetry.updateGeo(fix(37.0001, t0.add(const Duration(seconds: 1))));
+    expect(telemetry.geo!.spd, closeTo(11.1, 0.2));
+
+    // External fix a few meters off the phone's track: reported speed and heading are used, not derived from the step
+    telemetry.updateGeo(fix(37.00025, t0.add(const Duration(seconds: 2)), speed: 12.5, heading: 90), external: true);
+    expect(telemetry.geo!.spd, 12.5);
+    expect(telemetry.geo!.hdg, closeTo(90 * 3.14159265 / 180, 0.001));
+  });
 }
