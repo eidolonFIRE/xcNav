@@ -35,6 +35,7 @@ import 'package:xcnav/providers/adsb.dart';
 import 'package:xcnav/providers/client.dart';
 import 'package:xcnav/providers/group.dart';
 import 'package:xcnav/providers/profile.dart';
+import 'package:xcnav/services/acro_service.dart';
 import 'package:xcnav/services/wind_table_service.dart';
 import 'package:xcnav/services/ble_service.dart';
 import 'package:xcnav/settings_service.dart';
@@ -570,8 +571,14 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
               .handleVector(Vector(geo!.hdg, geo!.spd, timestamp: position.timestamp));
         }
 
-        // Wind by altitude, from turns
-        if (inFlight) windTableService.handleGeo(geo!, gForce: gForceRecord, launchAlt: launchGeo?.alt);
+        // Wind by altitude, from turns. In acro mode the acro service feeds it (it knows about acro runs).
+        if (settingsMgr.acroMode.value) {
+          acroService.handleGeo(context, geo!,
+              gForce: gForceRecord, launchAlt: inFlight ? launchGeo?.alt : null, inFlight: inFlight);
+        } else {
+          acroService.stopGyro();
+          if (inFlight) windTableService.handleGeo(geo!, gForce: gForceRecord, launchAlt: launchGeo?.alt);
+        }
 
         // Update ADSB
         adsb.refresh(geo!, inFlight);
