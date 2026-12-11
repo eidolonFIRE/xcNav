@@ -41,6 +41,13 @@ class Geo {
   /// Ground Elevation
   double? ground;
 
+  /// Barometer reading behind [alt] (hPa), if a barometer was used. Logged to check the altitude afterwards.
+  double? pressure;
+
+  /// Barometer / GPS came from an external (BLE) sensor rather than the phone. Logged.
+  bool? baroExternal;
+  bool? gpsExternal;
+
   /// milliseconds since epoch
   int time = 0;
 
@@ -156,7 +163,12 @@ class Geo {
       "time": time,
       "hdg": roundToDigits(hdg, 2),
       "spd": roundToDigits(spd, 3),
-      if (ground != null) "ground": roundToDigits(ground!, 2)
+      if (ground != null) "ground": roundToDigits(ground!, 2),
+      "altGps": roundToDigits(altGps, 2),
+      // 3-dig hPa ~= 1cm
+      if (pressure != null) "baro": roundToDigits(pressure!, 3),
+      if (baroExternal != null) "baroExt": baroExternal! ? 1 : 0,
+      if (gpsExternal != null) "gpsExt": gpsExternal! ? 1 : 0,
     };
     return dict;
   }
@@ -169,5 +181,9 @@ class Geo {
     hdg = parseAsDouble(data["hdg"]) ?? 0;
     spd = parseAsDouble(data["spd"]) ?? 0;
     ground = parseAsDouble(data["ground"]);
+    altGps = parseAsDouble(data["altGps"]) ?? alt;
+    pressure = parseAsDouble(data["baro"]);
+    if (data["baroExt"] != null) baroExternal = data["baroExt"] == 1;
+    if (data["gpsExt"] != null) gpsExternal = data["gpsExt"] == 1;
   }
 }

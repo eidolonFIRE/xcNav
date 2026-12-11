@@ -811,6 +811,12 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     // When re-anchoring, don't derive speed/heading from the jump.
     geo = Geo.fromPosition(position, (reanchor || switched) ? null : geoPrev, baro, baroAmbient,
         forceGpsAltitude: settingsMgr.forceGpsAltitude.value);
+    geo!.gpsExternal = external;
+    final usedBaro = baro != null && !settingsMgr.forceGpsAltitude.value;
+    if (usedBaro) {
+      geo!.pressure = baro!.pressure;
+      geo!.baroExternal = _baroExternal;
+    }
 
     if (baro == null || settingsMgr.forceGpsAltitude.value) {
       // Use GPS-based vario when barometer unavailable or GPS-only mode enabled
