@@ -21,6 +21,9 @@ import 'package:xcnav/views/view_chat.dart';
 import 'package:xcnav/views/view_elevation.dart';
 import 'package:xcnav/views/view_map.dart';
 import 'package:xcnav/views/view_waypoints.dart';
+import 'package:xcnav/views/view_wind_table.dart';
+import 'package:xcnav/providers/active_plan.dart';
+import 'package:xcnav/services/acro_service.dart';
 
 // widgets
 import 'package:xcnav/widgets/top_instruments.dart';
@@ -40,11 +43,28 @@ class _MyHomePageState extends State<MyHomePage> {
 
   PageController viewController = PageController(initialPage: 0);
   int viewPageIndex = 1;
-  final pageIndexNames = ["Menu", "Map", "Side", "Points", "Chat"];
+  final pageIndexNames = ["Menu", "Map", "Side", "Points", "Chat", "Wind"];
+
+  late final ActivePlan plan = Provider.of<ActivePlan>(context, listen: false);
 
   @override
   void dispose() {
+    settingsMgr.acroMode.listenable.removeListener(onAcroMode);
+    plan.removeListener(onPlanChanged);
+    myTelemetry.removeListener(onPlanChanged);
     super.dispose();
+  }
+
+  void onPlanChanged() => acroService.onPlanChanged(plan);
+
+  /// The Wind page only exists in acro mode.
+  void onAcroMode() {
+    setState(() {
+      if (!settingsMgr.acroMode.value && pageIndexNames[viewPageIndex] == "Wind") {
+        viewPageIndex = 1;
+        viewController.jumpToPage(0);
+      }
+    });
   }
 
   /// Report the selected tab as the RUM view for this route.
@@ -59,6 +79,11 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
+
+    settingsMgr.acroMode.listenable.addListener(onAcroMode);
+    plan.addListener(onPlanChanged);
+    // The plan loads from storage without notifying, so also check as telemetry comes in
+    myTelemetry.addListener(onPlanChanged);
 
     homeViewName = "/home/${pageIndexNames[viewPageIndex]}";
 
@@ -187,7 +212,13 @@ class _MyHomePageState extends State<MyHomePage> {
                 child: PageView(
                   controller: viewController,
                   physics: const NeverScrollableScrollPhysics(),
-                  children: [ViewMap(key: viewMapKey), const ViewElevation(), const ViewWaypoints(), const ViewChat()],
+                  children: [
+                    ViewMap(key: viewMapKey),
+                    const ViewElevation(),
+                    const ViewWaypoints(),
+                    const ViewChat(),
+                    if (settingsMgr.acroMode.value) const ViewWindTable(),
+                  ],
                 ),
               ),
               BottomNavigationBar(
@@ -271,6 +302,13 @@ class _MyHomePageState extends State<MyHomePage> {
                       ],
                     ),
                   ),
+                  if (settingsMgr.acroMode.value)
+                    const BottomNavigationBarItem(
+                      label: "Wind",
+                      icon: Icon(
+                        Icons.air,
+                      ),
+                    ),
                 ],
               )
             ],
