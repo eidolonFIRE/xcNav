@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:xcnav/dialogs/wind_dialog.dart';
 import 'package:xcnav/providers/my_telemetry.dart';
 import 'package:xcnav/providers/wind.dart';
+import 'package:xcnav/services/wind_table_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/units.dart';
 
@@ -24,9 +25,13 @@ class Windicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final scale = size / 90;
     return Consumer<Wind>(
-        builder: (context, wind, _) => ValueListenableBuilder<bool>(
+        builder: (context, wind, _) => ListenableBuilder(
+            listenable: windTableService,
+            builder: (context, _) => ValueListenableBuilder<bool>(
             valueListenable: settingsMgr.northlockWind.listenable,
             builder: (context, northlockWind, _) {
+              // Live wind, or the wind table after a climb or descent since the last turn
+              final shown = windTableService.shownWind(wind.result, myTelemetry.geo);
               return GestureDetector(
                   onTap: onTap ??
                       () {
@@ -67,28 +72,42 @@ class Windicator extends StatelessWidget {
                             ),
                           ),
                           // Wind direction indicator
-                          if (wind.result != null)
+                          if (shown != null)
                             Align(
                                 alignment: Alignment.topCenter,
                                 child: Container(
                                   transformAlignment: const Alignment(0, 0),
                                   transform: Matrix4.rotationZ(
-                                      wind.result!.windHdg + (northlockWind ? 0 : -(myTelemetry.geo?.hdg ?? 0))),
+                                      shown.windHdg + (northlockWind ? 0 : -(myTelemetry.geo?.hdg ?? 0))),
                                   child: SvgPicture.asset(
                                     "assets/images/wind_sock.svg",
                                     width: 80 * scale,
                                     height: 80 * scale,
                                   ),
                                 )),
-                          if (wind.result != null)
+                          if (shown != null)
                             Align(
                                 alignment: Alignment.center,
                                 child: Text(
-                                  printValue(UnitType.speed, wind.result?.windSpd, digits: 2, decimals: 0) ?? "",
-                                  style:
-                                      TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16 * scale),
+                                  printValue(UnitType.speed, shown.windSpd, digits: 2, decimals: 0) ?? "",
+                                  style: TextStyle(
+                                      color: shown.fromTable ? Colors.blue.shade900 : Colors.black,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16 * scale),
                                 )),
-                          if (wind.result == null)
+                          if (shown?.fromTable ?? false)
+                            Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Padding(
+                                  padding: EdgeInsets.only(bottom: 2 * scale),
+                                  // Table wind older than a measuring pilot would trust says how old it is
+                                  child: Text(tableLabel(shown!.tableAge),
+                                      style: TextStyle(
+                                          color: Colors.lightBlueAccent,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 9 * scale)),
+                                )),
+                          if (shown == null)
                             Center(
                                 child: Text(
                               "?",
@@ -98,6 +117,6 @@ class Windicator extends StatelessWidget {
                       ),
                     ),
                   ));
-            }));
+            })));
   }
 }
