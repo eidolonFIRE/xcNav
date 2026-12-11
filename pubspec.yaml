@@ -89,6 +89,7 @@ dependencies:
   audio_session: ^0.2.4
   objectbox: ^4.3.1
   objectbox_flutter_libs: ^4.3.1
+  battery_plus: ^7.1.2
 
 dependency_overrides:
   flutter_tts:

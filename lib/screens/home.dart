@@ -21,6 +21,7 @@ import 'package:xcnav/views/view_chat.dart';
 import 'package:xcnav/views/view_elevation.dart';
 import 'package:xcnav/views/view_map.dart';
 import 'package:xcnav/views/view_waypoints.dart';
+import 'package:xcnav/services/power_save_service.dart';
 
 // widgets
 import 'package:xcnav/widgets/top_instruments.dart';
@@ -42,8 +43,12 @@ class _MyHomePageState extends State<MyHomePage> {
   int viewPageIndex = 1;
   final pageIndexNames = ["Menu", "Map", "Side", "Points", "Chat"];
 
+  late final powerSaveWatch =
+      PowerSaveWatch(contextOf: () => mounted ? context : null, inFlight: () => myTelemetry.inFlight);
+
   @override
   void dispose() {
+    powerSaveWatch.stop();
     super.dispose();
   }
 
@@ -91,6 +96,8 @@ class _MyHomePageState extends State<MyHomePage> {
 
       // --- Check permissions
       checkPermissions(context).then((failed) {
+        // After the permission dialogs, so it doesn't open on top of them
+        if (mounted) powerSaveWatch.start();
         if (context.mounted) {
           if (failed == false && !myTelemetry.isInitialized) {
             // get initial location
