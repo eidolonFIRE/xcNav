@@ -235,6 +235,7 @@ class SettingsMgr {
   late final SettingConfig<AltimeterMode> primaryAltimeter;
   late final SettingConfig<double> altimeterVsiThresh;
   late final SettingConfig<bool> mapControlsRightSide;
+  late final SettingConfig<double> waypointTapRadius;
   late final SettingConfig<bool> showPilotNames;
   late final SettingConfig<bool> hideWeatherObservations;
   // late final SettingConfig<bool> showWeatherOverlay;
@@ -358,6 +359,11 @@ class SettingsMgr {
           height: 20,
         ),
         description: "The \"deadzone\" for the up/down arrow next to altimeter.");
+    waypointTapRadius = SettingConfig(this, prefs, "UI", "waypointTapRadius", 8.0,
+        title: "waypoint_tap_radius",
+        icon: const Icon(Icons.touch_app),
+        description: "A tap this close to a waypoint pin picks it, even inside an airspace. Bigger is easier with gloves.",
+        setter: (value) => value.clamp(0.0, 20.0));
     mapControlsRightSide = SettingConfig(this, prefs, "UI", "mapControlsRightSide", false,
         title: "right_hand_ui",
         description: "Move map control buttons to the right side.",
