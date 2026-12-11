@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:xcnav/models/acro_log.dart';
 import 'package:xcnav/models/log_view.dart';
 import 'package:xcnav/peak_detector.dart';
 import 'package:xcnav/units.dart';
@@ -35,6 +36,8 @@ class SpeedHistogram extends StatelessWidget {
                             maxScale: 300),
                         LineChartData(
                             clipData: FlClipData.horizontal(),
+                            // Acro runs in green
+                            rangeAnnotations: acroRangeAnnotations(logView.log),
                             maxY: max(
                                 30,
                                 (logView.samples.map((e) => unitConverters[UnitType.speed]!(e.spd)).max / 10 + 0.5)
