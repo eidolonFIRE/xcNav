@@ -123,4 +123,18 @@ void main() {
       expect(telemetry.anchorPaused, false);
     });
   });
+
+  test("external baro falls back to the phone after a second", () {
+    final start = DateTime(2026, 11, 7, 10);
+    final telemetry = MyTelemetry();
+    settingsMgr.forceGpsAltitude.value = false;
+    addTearDown(() => settingsMgr.forceGpsAltitude.value = true);
+    withClock(Clock.fixed(start), () => telemetry.handleExternalBaro(1013.25, vario: 0));
+    withClock(Clock.fixed(start.add(const Duration(milliseconds: 900))), () {
+      expect(telemetry.externalBaroActive, true);
+    });
+    withClock(Clock.fixed(start.add(const Duration(milliseconds: 1100))), () {
+      expect(telemetry.externalBaroActive, false);
+    });
+  });
 }

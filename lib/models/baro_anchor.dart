@@ -49,8 +49,56 @@ class BaroAnchor {
     ambient = ambient! + (implied - ambient!) * k;
   }
 
+  /// Set the reference so the barometer reads [altitude] (meters) at [pressure] (hPa). Used when switching between
+  /// barometers, so the altitude carries on smoothly.
+  void setAltitude(double altitude, double pressure) {
+    final next = ambientFromAlt(altitude, pressure);
+    if (next.isFinite) ambient = next;
+  }
+
   void reset() {
     ambient = null;
     _lastTime = null;
+  }
+}
+
+/// Learns the altitude difference between the phone's barometer and an external one while both report, so a switch
+/// between them (an external sensor dropping out or coming back) doesn't make the altitude jump.
+class BaroSourceOffset {
+  /// Readings further apart than this aren't compared (the altitude may have changed between them).
+  static const int maxSkewMs = 150;
+
+  /// Meters, phone minus external, as read with the same reference pressure. Null until both have reported together.
+  double? offset;
+
+  (int, double)? _phone;
+  (int, double)? _external;
+
+  /// A phone barometer reading: time ms, pressure hPa, current reference pressure hPa.
+  void addPhone(int time, double pressure, double? ambient) {
+    _phone = (time, pressure);
+    _update(ambient);
+  }
+
+  /// An external barometer reading: time ms, pressure hPa, current reference pressure hPa.
+  void addExternal(int time, double pressure, double? ambient) {
+    _external = (time, pressure);
+    _update(ambient);
+  }
+
+  void _update(double? ambient) {
+    final phone = _phone, external = _external;
+    if (ambient == null || phone == null || external == null || (phone.$1 - external.$1).abs() > maxSkewMs) return;
+    final diff = altFromBaro(phone.$2, ambient) - altFromBaro(external.$2, ambient);
+    if (!diff.isFinite) return;
+    offset = offset == null ? diff : offset! + (diff - offset!) * 0.02;
+  }
+
+  /// Altitude (meters) the new barometer should continue from, so it matches the old one.
+  /// [toExternal]: switching from the phone to the external barometer. Null if the offset isn't known yet.
+  double? continueFrom({required bool toExternal, required double newPressure, required double ambient}) {
+    final o = offset;
+    if (o == null) return null;
+    return altFromBaro(newPressure, ambient) + (toExternal ? o : -o);
   }
 }

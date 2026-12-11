@@ -67,6 +67,42 @@ void main() {
       anchor.onFlight(0, 800, pressure, maneuvering: true);
       expect(baroAlt(anchor, pressure), closeTo(800, 0.01));
     });
+
+    test("setAltitude keeps the altitude where it was on a new sensor", () {
+      final anchor = calibrated();
+      final before = baroAlt(anchor, pressure);
+      anchor.setAltitude(before, pressure + 1.5); // new sensor reads 1.5 hPa higher
+      expect(baroAlt(anchor, pressure + 1.5), closeTo(before, 0.01));
+    });
+  });
+
+  group("BaroSourceOffset", () {
+    test("learns the difference between barometers and continues across a switch", () {
+      final offset = BaroSourceOffset();
+      const ambient = 1013.25;
+      // The phone reads 0.5 hPa lower than the external sensor (it thinks it's ~4.5 m higher)
+      for (int i = 0; i < 200; i++) {
+        offset.addExternal(i * 100, pressure, ambient);
+        offset.addPhone(i * 100 + 20, pressure - 0.5, ambient);
+      }
+      final phoneAlt = altFromBaro(pressure - 0.5, ambient);
+      final externalAlt = altFromBaro(pressure, ambient);
+      expect(offset.offset, closeTo(phoneAlt - externalAlt, 0.01));
+
+      // Was on the external sensor, switching to the phone: carry on at the external altitude
+      expect(offset.continueFrom(toExternal: false, newPressure: pressure - 0.5, ambient: ambient),
+          closeTo(externalAlt, 0.01));
+      // And back
+      expect(offset.continueFrom(toExternal: true, newPressure: pressure, ambient: ambient), closeTo(phoneAlt, 0.01));
+    });
+
+    test("ignores readings too far apart in time", () {
+      final offset = BaroSourceOffset();
+      offset.addExternal(0, pressure, 1013.25);
+      offset.addPhone(1000, pressure - 3, 1013.25);
+      expect(offset.offset, isNull);
+      expect(offset.continueFrom(toExternal: true, newPressure: pressure, ambient: 1013.25), isNull);
+    });
   });
 }
 
