@@ -21,6 +21,9 @@ double ambientFromAlt(double altitudeMeters, double pressure) {
   return pressure / pow(term, 1 / exponent);
 }
 
+/// Wrap an angle (radians) into -pi..pi
+double wrapPi(double rad) => (rad + pi) % (2 * pi) - pi;
+
 double calcAltGained(List<Geo> samples) {
   double gained = 0;
   final values = douglasPeucker(samples.map((e) => e.alt).toList(), 3);
@@ -71,12 +74,12 @@ class Geo {
       if (dist < 1) {
         hdg = prev.hdg;
       } else {
-        hdg = latlngCalc.bearing(LatLng(prev.lat, prev.lng), LatLng(lat, lng)) * 3.1415926 / 180;
+        hdg = wrapPi(latlngCalc.bearing(LatLng(prev.lat, prev.lng), LatLng(lat, lng)) * 3.1415926 / 180);
       }
     } else {
       spd = prev?.spd ?? location.speed;
-      // location.heading is in degrees, hdg is in radians
-      hdg = prev?.hdg ?? location.heading * pi / 180;
+      // location.heading is in degrees (0..360), hdg is in radians (-pi..pi)
+      hdg = prev?.hdg ?? wrapPi(location.heading * pi / 180);
     }
 
     if (forceGpsAltitude || baro == null) {
