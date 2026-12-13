@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "check-android-downgrade",
+      "type": "process",
+      "command": "python",
+      "args": ["${workspaceFolder}/scripts/check_android_downgrade.py"],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
