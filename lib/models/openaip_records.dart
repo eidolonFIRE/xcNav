@@ -24,8 +24,16 @@ class OpenAipAreaRecord {
   /// Milliseconds since epoch
   int downloadedAt;
 
+  /// Airports weren't downloaded (they were hidden), only airspace
+  bool noAirports;
+
   OpenAipAreaRecord(
-      {this.id = 0, required this.lat, required this.lng, required this.radius, required this.downloadedAt});
+      {this.id = 0,
+      required this.lat,
+      required this.lng,
+      required this.radius,
+      required this.downloadedAt,
+      this.noAirports = false});
 
   LatLng get center => LatLng(lat, lng);
 }
