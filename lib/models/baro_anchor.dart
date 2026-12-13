@@ -22,12 +22,9 @@ class BaroAnchor {
 
   BaroAnchor({this.timeConstant = const Duration(milliseconds: 9500)});
 
-  /// Reference pressure that would make the barometer read [gpsAlt] (meters) at [pressure] (hPa).
-  static double impliedAmbient(double gpsAlt, double pressure) => ambientFromAlt(gpsAlt, pressure);
-
   /// A GPS fix while on the ground.
   void onGround(int time, double gpsAlt, double pressure) {
-    final implied = impliedAmbient(gpsAlt, pressure);
+    final implied = ambientFromAlt(gpsAlt, pressure);
     if (!implied.isFinite) return;
     ambient = implied;
     _lastTime = time;
@@ -35,22 +32,18 @@ class BaroAnchor {
 
   /// A GPS fix in flight. While [maneuvering], GPS altitude is least trustworthy, so the reference stays where it is.
   void onFlight(int time, double gpsAlt, double pressure, {required bool maneuvering}) {
-    final implied = impliedAmbient(gpsAlt, pressure);
+    final implied = ambientFromAlt(gpsAlt, pressure);
     final last = _lastTime;
     _lastTime = time;
+    final current = ambient;
     if (!implied.isFinite) return;
-    if (ambient == null) {
+    if (current == null || last == null) {
       ambient = implied;
       return;
     }
     if (maneuvering) return;
-    final dt = last == null ? 0 : (time - last).clamp(0, 10000);
+    final dt = (time - last).clamp(0, 10000);
     final k = 1 - exp(-dt / timeConstant.inMilliseconds);
-    ambient = ambient! + (implied - ambient!) * k;
-  }
-
-  void reset() {
-    ambient = null;
-    _lastTime = null;
+    ambient = current + (implied - current) * k;
   }
 }

@@ -5,7 +5,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/providers/my_telemetry.dart';
 import 'package:xcnav/settings_service.dart';
-import 'package:xcnav/util.dart';
 
 void main() {
   setUpAll(() async {
@@ -113,10 +112,10 @@ void main() {
     final now = DateTime(2026, 11, 7, 10);
     final telemetry = MyTelemetry();
     withClock(Clock.fixed(now), () {
-      telemetry.gForceRecord.add(TimestampValue(now.subtract(const Duration(seconds: 20)).millisecondsSinceEpoch, 1.1));
+      telemetry.addGForce(now.subtract(const Duration(seconds: 20)).millisecondsSinceEpoch, 1.1);
       expect(telemetry.anchorPaused, false);
-      telemetry.gForceRecord.add(TimestampValue(now.subtract(const Duration(seconds: 9)).millisecondsSinceEpoch, 1.6));
-      telemetry.gForceRecord.add(TimestampValue(now.subtract(const Duration(seconds: 2)).millisecondsSinceEpoch, 1.0));
+      telemetry.addGForce(now.subtract(const Duration(seconds: 9)).millisecondsSinceEpoch, 1.6);
+      telemetry.addGForce(now.subtract(const Duration(seconds: 2)).millisecondsSinceEpoch, 1.0);
       expect(telemetry.anchorPaused, true);
     });
     withClock(Clock.fixed(now.add(const Duration(seconds: 2))), () {

@@ -162,6 +162,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   static const double anchorPauseG = 1.5;
   static const anchorResumeAfter = Duration(seconds: 10);
 
+  /// Time (ms since epoch) of the last g sample at [anchorPauseG] or more.
+  int? _lastHighGTime;
+
   final GeolocatorPlatform _geolocatorPlatform = GeolocatorPlatform.instance;
   Stream<Position>? positionStream;
   StreamSubscription<Position>? _positionStreamSubscription;
@@ -382,15 +385,18 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     _handleBaro(BarometerEvent(pressure, clock.now()), vario: vario);
   }
 
+  /// Record a g-force sample (magnitude in g).
+  @visibleForTesting
+  void addGForce(int time, double g) {
+    gForceRecord.add(TimestampValue<double>(time, g));
+    if (g >= anchorPauseG) _lastHighGTime = time;
+  }
+
   /// Hard maneuvering (g at [anchorPauseG] or more within [anchorResumeAfter]): GPS altitude lags, so the barometer
   /// reference doesn't follow it.
   bool get anchorPaused {
-    final cutoff = clock.now().subtract(anchorResumeAfter).millisecondsSinceEpoch;
-    for (final g in gForceRecord.reversed) {
-      if (g.time < cutoff) break;
-      if (g.value >= anchorPauseG) return true;
-    }
-    return false;
+    final last = _lastHighGTime;
+    return last != null && clock.now().millisecondsSinceEpoch - last < anchorResumeAfter.inMilliseconds;
   }
 
   DateTime _externalIgnoredLogged = DateTime(0);
@@ -436,7 +442,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
         double magnitude =
             sqrt(pow(gForceX / gForceCounter, 2) + pow(gForceY / gForceCounter, 2) + pow(gForceZ / gForceCounter, 2)) /
                 9.8066;
-        gForceRecord.add(TimestampValue<double>(event.timestamp.millisecondsSinceEpoch, magnitude));
+        addGForce(event.timestamp.millisecondsSinceEpoch, magnitude);
 
         // mark timer and reset for next couple samples
         gForcePrevTimestamp = event.timestamp.millisecondsSinceEpoch;

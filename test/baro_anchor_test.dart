@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xcnav/models/baro_anchor.dart';
 import 'package:xcnav/models/geo.dart';
+import 'package:xcnav/units.dart';
 
 const double pressure = 950; // hPa, roughly 540 m on a standard day
 
@@ -71,6 +72,4 @@ void main() {
 }
 
 /// Pressure (hPa) at [alt] meters with a standard-day reference
-double ambientToPressure(double alt) => 1013.25 * pow(1 - alt * meters2FeetLocal / 145366.45, 1 / 0.190284);
-
-const double meters2FeetLocal = 3.28084;
+double ambientToPressure(double alt) => 1013.25 * pow(1 - alt * meters2Feet / 145366.45, 1 / 0.190284);
