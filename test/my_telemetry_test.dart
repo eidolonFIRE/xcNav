@@ -107,4 +107,19 @@ void main() {
     telemetry.handleExternalBaro(1013.20, vario: -0.4);
     expect(telemetry.varioSmooth.value, -0.4);
   });
+
+  test("barometer anchor pauses at 1.5 g until 10 s below it", () {
+    final now = DateTime(2026, 11, 7, 10);
+    final telemetry = MyTelemetry();
+    withClock(Clock.fixed(now), () {
+      telemetry.addGForce(now.subtract(const Duration(seconds: 20)).millisecondsSinceEpoch, 1.1);
+      expect(telemetry.anchorPaused, false);
+      telemetry.addGForce(now.subtract(const Duration(seconds: 9)).millisecondsSinceEpoch, 1.6);
+      telemetry.addGForce(now.subtract(const Duration(seconds: 2)).millisecondsSinceEpoch, 1.0);
+      expect(telemetry.anchorPaused, true);
+    });
+    withClock(Clock.fixed(now.add(const Duration(seconds: 2))), () {
+      expect(telemetry.anchorPaused, false);
+    });
+  });
 }
