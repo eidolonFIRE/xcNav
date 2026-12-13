@@ -146,6 +146,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
   @override
   void dispose() {
     settingsMgr.mapControlsRightSide.listenable.removeListener(_onControlsSideChanged);
+    openAipService.hideView();
     super.dispose();
   }
 

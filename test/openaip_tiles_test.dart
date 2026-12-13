@@ -89,9 +89,13 @@ void main() {
   test("decodes a vector tile", () {
     final layers = decodeVectorTile(encodeTile({
       "airspaces": [
-        (type: 3, tags: _classC, geometry: [
-          [(10, 20), (30, 20), (30, 40)]
-        ])
+        (
+          type: 3,
+          tags: _classC,
+          geometry: [
+            [(10, 20), (30, 20), (30, 40)]
+          ]
+        )
       ]
     }));
     expect(layers.single.name, "airspaces");
@@ -142,14 +146,18 @@ void main() {
         z: 1,
         data: encodeTile({
           "airports": [
-            (type: 1, tags: <String, Object>{
-              "source_id": "x",
-              "name": "LOFTY REDWOODS",
-              "name_label": "53CL 401 m MSL\nLOFTY REDWOODS",
-              "type": "af_civil"
-            }, geometry: [
-              [(100, 100)]
-            ])
+            (
+              type: 1,
+              tags: <String, Object>{
+                "source_id": "x",
+                "name": "LOFTY REDWOODS",
+                "name_label": "53CL 401 m MSL\nLOFTY REDWOODS",
+                "type": "af_civil"
+              },
+              geometry: [
+                [(100, 100)]
+              ]
+            )
           ]
         })
       )
@@ -258,6 +266,90 @@ void main() {
       expect(await service.downloadArea(LatLngBoundsSimple.around(const LatLng(37.5, -121.5), 1000)), isFalse);
       expect(store.airspaceCount, 0);
       expect(store.areaCount, 0);
+    });
+  });
+
+  group("map view", () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    const bay = LatLng(37.5, -121.5);
+    const pilot = LatLng(10, 10);
+    const elsewhere = LatLng(20, 20);
+    const zoomedIn = 9.0;
+
+    OpenAipService service(FakeOpenAip openAip, {Duration fetchInterval = Duration.zero}) => OpenAipService(
+        apiKey: "test-key",
+        client: openAip.client,
+        store: MemoryOpenAipStore(),
+        rateLimitWait: Duration.zero,
+        viewSettle: const Duration(milliseconds: 20),
+        viewFetchInterval: fetchInterval);
+
+    Future<void> eventually(bool Function() done) async {
+      for (int i = 0; i < 200 && !done(); i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
+      expect(done(), isTrue);
+    }
+
+    Future<void> settle() => Future.delayed(const Duration(milliseconds: 100));
+
+    test("downloads where the map rests, and keeps what's around the pilot", () async {
+      final openAip = FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
+      final aip = service(openAip);
+      await aip.refresh(pilot);
+      expect(aip.store.areaCount, 1);
+      // Scrolling: only where it stops counts
+      aip.showView(elsewhere, zoomedIn);
+      aip.showView(bay, zoomedIn);
+      await eventually(() => aip.airports.isNotEmpty);
+      expect(aip.store.areaCount, 2);
+      expect(aip.store.areaNear(elsewhere, 1000, DateTime(2000)), isNull);
+      expect(aip.airspaces.length, 1);
+      expect(aip.airports.single.hasTower, isTrue);
+      // The pilot's area is still loaded, and refreshing there doesn't drop the view
+      expect(aip.store.areaNear(pilot, 1000, DateTime(2000)), isNotNull);
+      await aip.refresh(pilot);
+      expect(aip.airports.length, 1);
+    });
+
+    test("no download when zoomed out, but cached items still load", () async {
+      final openAip = FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
+      final aip = service(openAip);
+      aip.showView(bay, OpenAipService.viewMinZoom - 1);
+      await settle();
+      expect(openAip.tileRequests, isEmpty);
+      expect(aip.store.areaCount, 0);
+
+      // Forget the view, so it's loaded fresh below
+      aip.clear();
+      expect(await aip.downloadArea(LatLngBoundsSimple.around(bay, 1000)), isTrue);
+      aip.showView(bay, OpenAipService.viewMinZoom - 1);
+      await eventually(() => aip.airports.isNotEmpty);
+    });
+
+    test("at most one download per interval", () async {
+      final openAip = FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
+      final aip = service(openAip, fetchInterval: const Duration(milliseconds: 400));
+      aip.showView(elsewhere, zoomedIn);
+      await eventually(() => aip.store.areaCount == 1);
+      aip.showView(bay, zoomedIn);
+      await settle();
+      expect(aip.store.areaCount, 1);
+      // Goes once the interval is up
+      await eventually(() => aip.store.areaCount == 2);
+      expect(aip.airports, isNotEmpty);
+    });
+
+    test("no download where there's a fresh one", () async {
+      final openAip = FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
+      final aip = service(openAip);
+      await aip.refresh(bay);
+      final tiles = openAip.tileRequests.length;
+      aip.showView(const LatLng(37.6, -121.6), zoomedIn);
+      await settle();
+      expect(openAip.tileRequests.length, tiles);
+      expect(aip.store.areaCount, 1);
     });
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -16,7 +17,7 @@ import 'package:xcnav/services/openaip_store.dart';
 import 'package:xcnav/services/openaip_tiles.dart';
 import 'package:xcnav/util.dart';
 
-/// Loads airspace and airports around the pilot from OpenAIP.
+/// Loads airspace and airports around the pilot and the map view from OpenAIP.
 ///
 /// The core API (v2) no longer answers area queries, so airspace comes from the vector map tiles (see
 /// `openaip_tiles.dart`). The tiles also say which airports are in the area, and the core API gives them whole by id.
@@ -57,11 +58,21 @@ class OpenAipService with ChangeNotifier {
   /// Items asked for in one core API request (by id). Keeps the URL under 3 KB.
   static const _idsPerRequest = 100;
 
+  /// Download around the map view only when zoomed in this far (where airports show), so scrolling over a zoomed
+  /// out map doesn't download the whole country.
+  static const viewMinZoom = 8.0;
+
   final String apiKey;
   final http.Client? _client;
 
   /// Wait before retrying a rate limited (429) request
   final Duration rateLimitWait;
+
+  /// Wait for the map to stop moving before loading or downloading around it
+  final Duration viewSettle;
+
+  /// At most one download for the map view this often, so scrolling around doesn't get us blocked by OpenAIP
+  final Duration viewFetchInterval;
 
   OpenAipStore? _store;
 
@@ -74,7 +85,14 @@ class OpenAipService with ChangeNotifier {
   /// Relevant airports near the pilot, ready to draw
   List<AirportInfo> airports = [];
 
-  LatLng? _loadedCenter;
+  /// Where items were last loaded around the pilot
+  LatLng? _pilotCenter;
+
+  /// Where items were last loaded around the map view
+  LatLng? _viewCenter;
+
+  Timer? _viewTimer;
+  DateTime? _lastViewFetch;
 
   /// A download is running
   bool _busy = false;
@@ -87,7 +105,12 @@ class OpenAipService with ChangeNotifier {
   Duration? _retryAfter;
 
   OpenAipService(
-      {String? apiKey, http.Client? client, OpenAipStore? store, this.rateLimitWait = const Duration(seconds: 10)})
+      {String? apiKey,
+      http.Client? client,
+      OpenAipStore? store,
+      this.rateLimitWait = const Duration(seconds: 10),
+      this.viewSettle = const Duration(seconds: 2),
+      this.viewFetchInterval = const Duration(minutes: 1)})
       : apiKey = apiKey ?? aipClientToken,
         _client = client,
         _store = store;
@@ -121,13 +144,68 @@ class OpenAipService with ChangeNotifier {
     try {
       // Callers are often in build(), so don't notify listeners synchronously.
       await Future.microtask(() {});
-      if (_loadedCenter == null || latlngCalc.distance(_loadedCenter!, center) > reloadDistance) {
-        _load(center);
+      if (_pilotCenter == null || latlngCalc.distance(_pilotCenter!, center) > reloadDistance) {
+        _pilotCenter = center;
+        _load();
       }
-      if (!_hasKey) return;
-      if (store.areaNear(center, refetchDistance, clock.now().subtract(maxAge)) != null) return;
-      if (_nextAttempt != null && clock.now().isBefore(_nextAttempt!)) return;
+      if (_needsDownload(center)) await _downloadAround(center);
+    } catch (err, trace) {
+      error("OpenAIP refresh failed", errorMessage: err.toString(), errorStackTrace: trace);
+    } finally {
+      _busy = false;
+    }
+  }
 
+  /// Cheap to call on every map move. Once the map has rested for [viewSettle], loads items around [center] from the
+  /// database too, and when zoomed in to [viewMinZoom], downloads there if there's no fresh download nearby.
+  void showView(LatLng center, double zoom) {
+    _viewTimer?.cancel();
+    _viewTimer = Timer(viewSettle, () => _refreshView(center, zoom));
+  }
+
+  /// The map is gone: drop any pending load or download for it. (What's loaded stays until the next load.)
+  void hideView() {
+    _viewTimer?.cancel();
+    _viewTimer = null;
+  }
+
+  Future _refreshView(LatLng center, double zoom) async {
+    try {
+      if (_viewCenter == null || latlngCalc.distance(_viewCenter!, center) > reloadDistance) {
+        _viewCenter = center;
+        _load();
+      }
+    } catch (err, trace) {
+      error("OpenAIP map view load failed", errorMessage: err.toString(), errorStackTrace: trace);
+      return;
+    }
+    if (zoom < viewMinZoom || !_needsDownload(center)) return;
+    final wait =
+        _lastViewFetch == null ? Duration.zero : _lastViewFetch!.add(viewFetchInterval).difference(clock.now());
+    if (_busy || wait > Duration.zero) {
+      // Try again later, unless the map moves on first
+      _viewTimer?.cancel();
+      _viewTimer = Timer(_busy ? viewSettle : wait, () => _refreshView(center, zoom));
+      return;
+    }
+    _busy = true;
+    _lastViewFetch = clock.now();
+    try {
+      await _downloadAround(center);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// There's a key, no fresh download near [center], and we're not backing off
+  bool _needsDownload(LatLng center) =>
+      _hasKey &&
+      store.areaNear(center, refetchDistance, clock.now().subtract(maxAge)) == null &&
+      (_nextAttempt == null || !clock.now().isBefore(_nextAttempt!));
+
+  /// Download [fetchRadius] around [center] and save it. The caller holds [_busy].
+  Future _downloadAround(LatLng center) async {
+    try {
       final fetched = await fetchArea(LatLngBoundsSimple.around(center, fetchRadius));
       if (fetched == null) {
         _backOff();
@@ -142,13 +220,11 @@ class OpenAipService with ChangeNotifier {
             // Store everything, so changes to what's relevant apply to cached data too.
             airspaces: fetched.airspaces,
             airports: fetched.airports);
-        _load(center);
+        _load();
       }
     } catch (err, trace) {
       error("OpenAIP refresh failed", errorMessage: err.toString(), errorStackTrace: trace);
       _backOff();
-    } finally {
-      _busy = false;
     }
   }
 
@@ -200,7 +276,7 @@ class OpenAipService with ChangeNotifier {
           downloadedAt: clock.now(),
           airspaces: fetched.airspaces,
           airports: fetched.airports);
-      if (_loadedCenter != null) _load(_loadedCenter!);
+      _load();
       return true;
     } catch (err, trace) {
       error("OpenAIP area download failed", errorMessage: err.toString(), errorStackTrace: trace);
@@ -210,12 +286,23 @@ class OpenAipService with ChangeNotifier {
     }
   }
 
-  /// Pull cached items around [center] from the database
-  void _load(LatLng center) {
-    final bounds = LatLngBoundsSimple.around(center, loadRadius);
-    airspaces = store.airspacesIn(bounds).where((e) => e.isRelevant).toList();
-    airports = store.airportsIn(bounds).where((e) => e.isRelevant).toList();
-    _loadedCenter = center;
+  /// Pull cached items around the pilot and the map view from the database
+  void _load() {
+    final centers = [_pilotCenter, _viewCenter].whereType<LatLng>();
+    if (centers.isEmpty) return;
+    final airspaceById = <String, Airspace>{};
+    final airportById = <String, AirportInfo>{};
+    for (final center in centers) {
+      final bounds = LatLngBoundsSimple.around(center, loadRadius);
+      for (final e in store.airspacesIn(bounds)) {
+        if (e.isRelevant) airspaceById[e.id] = e;
+      }
+      for (final e in store.airportsIn(bounds)) {
+        if (e.isRelevant) airportById[e.id] = e;
+      }
+    }
+    airspaces = airspaceById.values.toList();
+    airports = airportById.values.toList();
     notifyListeners();
   }
 
@@ -224,7 +311,10 @@ class OpenAipService with ChangeNotifier {
     store.clear();
     airspaces = [];
     airports = [];
-    _loadedCenter = null;
+    _pilotCenter = null;
+    _viewCenter = null;
+    _viewTimer?.cancel();
+    _lastViewFetch = null;
     _retryDelay = retryInterval;
     _setNextAttempt(null);
     notifyListeners();

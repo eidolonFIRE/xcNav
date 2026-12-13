@@ -52,7 +52,7 @@ class TfrLayer extends StatelessWidget {
   }
 }
 
-/// OpenAIP airspace outlines near [center].
+/// OpenAIP airspace outlines near [center] and the map view.
 class AirspaceLayer extends StatelessWidget {
   final LatLng center;
 
@@ -79,13 +79,15 @@ class AirspaceLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     openAipService.refresh(center);
+    final camera = MapCamera.of(context);
+    openAipService.showView(camera.center, camera.zoom);
     return ListenableBuilder(
         listenable: openAipService,
         builder: (context, _) => PolygonLayer(polygons: _buildPolygons(openAipService.airspaces)));
   }
 }
 
-/// OpenAIP airports near [center] as tappable icons. Hidden when zoomed out.
+/// OpenAIP airports near [center] and the map view as tappable icons. Hidden when zoomed out.
 class AirportsLayer extends StatelessWidget {
   final LatLng center;
   final void Function(AirportInfo airport) onTap;
@@ -101,7 +103,9 @@ class AirportsLayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     openAipService.refresh(center);
-    final zoom = MapCamera.of(context).zoom;
+    final camera = MapCamera.of(context);
+    openAipService.showView(camera.center, camera.zoom);
+    final zoom = camera.zoom;
     if (zoom < minZoom) return Container();
     final showLabel = zoom >= labelZoom;
     return ListenableBuilder(
