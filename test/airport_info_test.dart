@@ -14,6 +14,8 @@ import 'package:xcnav/models/airport_info.dart';
 import 'package:xcnav/services/openaip_service.dart';
 import 'package:xcnav/settings_service.dart';
 
+import 'airspace_test.dart' show openAipItem;
+import 'openaip_fake.dart';
 import 'test_localization.dart';
 
 /// Shaped like an OpenAIP v2 core API `/api/airports` item.
@@ -78,42 +80,68 @@ void main() {
     });
   });
 
-  test("OpenAipService fetches airports from the v2 API", () async {
-    final requests = <Uri>[];
-    final client = MockClient((request) async {
-      requests.add(request.url);
-      return http.Response(
-          jsonEncode({
-            "page": 1,
-            "limit": 1000,
-            "items": [openAipAirport()]
-          }),
-          200);
+  group("OpenAipService fetches airports by id", () {
+    test("from the v2 API, 100 at a time", () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        final ids = request.url.queryParametersAll["id"]!;
+        return http.Response(
+            jsonEncode({
+              "page": 1,
+              "limit": ids.length,
+              "items": [for (final id in ids) openAipAirport(name: id)],
+            }),
+            200);
+      });
+      final service = OpenAipService(apiKey: "test-key", client: client);
+      final ids = [for (int i = 0; i < 150; i++) "id$i"];
+      final result = await service.fetchAirports(ids);
+
+      expect(result!.map((e) => e.name), ids);
+      expect(result.first.code, "KPAO");
+      expect(requests.length, 2);
+      expect(requests.first.url.host, "api.core.openaip.net");
+      expect(requests.first.url.path, "/api/airports");
+      expect(requests.first.url.queryParametersAll["id"], ids.take(100));
+      expect(requests.first.url.queryParameters["limit"], "100");
+      expect(requests.last.url.queryParametersAll["id"], ids.skip(100));
+      expect(requests.first.headers["x-openaip-api-key"], "test-key");
     });
-    final result = await OpenAipService(apiKey: "test-key", client: client).fetchAirports(const LatLng(37.5, -121.5));
-    expect(result!.single.code, "KPAO");
-    expect(requests.single.path, "/api/airports");
+
+    test("no request for no ids", () async {
+      int requests = 0;
+      final service = OpenAipService(
+          apiKey: "test-key",
+          client: MockClient((_) async {
+            requests++;
+            return http.Response("{}", 200);
+          }));
+      expect(await service.fetchAirports([]), isEmpty);
+      expect(requests, 0);
+    });
+
+    test("returns null on error", () async {
+      final service = OpenAipService(apiKey: "test-key", client: MockClient((_) async => http.Response("nope", 401)));
+      expect(await service.fetchAirports(["apt1"]), isNull);
+    });
   });
 
   test("OpenAipService keeps data for 30 days", () async {
-    int requests = 0;
-    final client = MockClient((request) async {
-      requests++;
-      return http.Response(jsonEncode({"page": 1, "limit": 1000, "items": []}), 200);
-    });
-    final service = OpenAipService(apiKey: "test-key", client: client);
+    final openAip = FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
+    final service = OpenAipService(apiKey: "test-key", client: openAip.client);
     const center = LatLng(37.5, -121.5);
     final start = DateTime(2026, 1, 1);
 
     await withClock(Clock.fixed(start), () => service.refresh(center));
-    // airspaces + airports
-    expect(requests, 2);
+    // airports (airspace comes from the tiles)
+    expect(openAip.coreRequests.length, 1);
 
     await withClock(Clock.fixed(start.add(const Duration(days: 29))), () => service.refresh(center));
-    expect(requests, 2);
+    expect(openAip.coreRequests.length, 1);
 
     await withClock(Clock.fixed(start.add(const Duration(days: 31))), () => service.refresh(center));
-    expect(requests, 4);
+    expect(openAip.coreRequests.length, 2);
   });
 
   group("Airport dialog", () {

@@ -167,7 +167,7 @@
     },
     {
       "id": "3:3617141677469130273",
-      "lastPropertyId": "5:498900888612230234",
+      "lastPropertyId": "6:4455128998338832687",
       "name": "OpenAipAreaRecord",
       "properties": [
         {
@@ -195,6 +195,11 @@
           "id": "5:498900888612230234",
           "name": "downloadedAt",
           "type": 6
+        },
+        {
+          "id": "6:4455128998338832687",
+          "name": "noAirports",
+          "type": 1
         }
       ],
       "relations": []

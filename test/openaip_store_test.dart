@@ -3,19 +3,20 @@
 // or put `objectbox.dll` / `libobjectbox.so` / `libobjectbox.dylib` (objectbox-c 4.3.1) into `lib/`.
 // Without it, the ObjectBox group is skipped.
 
-import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/models/airport_info.dart';
 import 'package:xcnav/models/airspace.dart';
 import 'package:xcnav/services/openaip_service.dart';
 import 'package:xcnav/services/openaip_store.dart';
+
+import 'openaip_fake.dart';
 
 const bayArea = LatLng(37.5, -122.0);
 const reno = LatLng(39.5, -119.8);
@@ -149,6 +150,53 @@ void storeTests(String name, Future<OpenAipStore> Function() makeStore) {
       expect(store.areaCount, 1);
     });
 
+    test("an airspace-only download keeps cached airports, and doesn't count for airports", () {
+      store.putDownload(
+          center: bayArea,
+          radius: 150000,
+          downloadedAt: t0,
+          airspaces: [square("old", bayArea)],
+          airports: [airport("bay", bayArea)]);
+      final t1 = t0.add(const Duration(days: 1));
+      store.putDownload(
+          center: bayArea, radius: 200000, downloadedAt: t1, airspaces: [square("new", bayArea)], airports: null);
+
+      expect(store.airspacesIn(everywhere).map((e) => e.id).toSet(), {"new"});
+      expect(store.airportsIn(everywhere).single.id, "bay");
+      expect(store.areaNear(bayArea, 1000, t1)!.noAirports, isTrue);
+      // The older download with airports is kept for when they're shown
+      expect(store.areaNear(bayArea, 1000, t0, withAirports: true)!.downloadedAt, t0.millisecondsSinceEpoch);
+      expect(store.areaNear(bayArea, 1000, t1, withAirports: true), isNull);
+      expect(store.areaCount, 2);
+
+      // A download with airports replaces both
+      store.putDownload(
+          center: bayArea, radius: 250000, downloadedAt: t1, airspaces: [], airports: [airport("bay", bayArea)]);
+      expect(store.areaCount, 1);
+    });
+
+    test("async write and read (off the UI thread)", () async {
+      await store.putDownloadAsync(
+          center: bayArea,
+          radius: 150000,
+          downloadedAt: t0,
+          airspaces: [square("bay", bayArea), square("reno", reno)],
+          airports: [airport("bay", bayArea), airport("reno", reno)]);
+      expect(store.airspaceCount, 2);
+      expect(store.areaNear(bayArea, 1000, t0), isNotNull);
+
+      final items = await store
+          .itemsInAsync([LatLngBoundsSimple.around(bayArea, 50000), LatLngBoundsSimple.around(bayArea, 60000)]);
+      expect(items.airspaces.single.id, "bay");
+      expect(items.airspaces.single.points.length, 4);
+      expect(items.airports.single.frequencies.single.name, "CTAF");
+
+      final both =
+          await store.itemsInAsync([LatLngBoundsSimple.around(bayArea, 50000), LatLngBoundsSimple.around(reno, 50000)]);
+      expect(both.airspaces.map((e) => e.id).toSet(), {"bay", "reno"});
+      expect(both.airports.length, 2);
+    });
+
     test("clear", () {
       store.putDownload(
           center: bayArea,
@@ -207,22 +255,16 @@ void main() {
 
   // --- Service using the store
   group("OpenAipService", () {
-    int requests = 0;
-    http.Response respond(http.Request request) {
-      final pos = request.url.queryParameters["pos"]!.split(",").map(double.parse).toList();
-      final center = LatLng(pos[0], pos[1]);
-      final items = request.url.path.endsWith("airspaces")
-          ? [_aipAirspace("as_${request.url.queryParameters["pos"]}", center)]
-          : [_aipAirport("ap_${request.url.queryParameters["pos"]}", center)];
-      return http.Response(jsonEncode({"page": 1, "limit": 1000, "items": items}), 200);
-    }
-
-    final client = MockClient((request) async {
-      requests++;
-      return respond(request);
-    });
+    // One airspace and one airport in each area
+    late FakeOpenAip openAip;
+    late http.Client client;
+    int requests() => openAip.coreRequests.length;
+    FakeOpenAip fake() => FakeOpenAip(
+        airspaces: [_aipAirspace("as_bay", bayArea), _aipAirspace("as_reno", reno)],
+        airports: [_aipAirport("ap_bay", bayArea), _aipAirport("ap_reno", reno)]);
     setUp(() {
-      requests = 0;
+      openAip = fake();
+      client = openAip.client;
       SharedPreferences.setMockInitialValues({});
     });
 
@@ -236,7 +278,7 @@ void main() {
             airports: [airport("bay", bayArea)]);
       final service = OpenAipService(apiKey: "unset", client: client, store: store);
       await withClock(Clock.fixed(DateTime(2027, 1, 1)), () => service.refresh(bayArea));
-      expect(requests, 0);
+      expect(requests(), 0);
       expect(service.airspaces.single.id, "bay");
       expect(service.airports.single.id, "bay");
     });
@@ -269,47 +311,47 @@ void main() {
       final t0 = DateTime(2026, 1, 1);
 
       await withClock(Clock.fixed(t0), () => service.refresh(bayArea));
-      expect(requests, 2);
+      // airports (airspace comes from the tiles)
+      expect(requests(), 1);
       expect(service.airspaces.length, 1);
 
       await withClock(Clock.fixed(t0.add(const Duration(hours: 1))), () => service.refresh(reno));
-      expect(requests, 4);
+      expect(requests(), 2);
       expect(service.airspaces.length, 1);
       expect(store.areaCount, 2);
       expect(store.airspaceCount, 2);
 
       // Back in the bay area: no download, data comes from the store.
       await withClock(Clock.fixed(t0.add(const Duration(days: 29))), () => service.refresh(bayArea));
-      expect(requests, 4);
-      expect(service.airspaces.single.points.first.latitude, closeTo(bayArea.latitude - 0.1, 0.001));
+      expect(requests(), 2);
+      expect(
+          service.airspaces.single.points.map((e) => e.latitude).reduce(min), closeTo(bayArea.latitude - 0.1, 0.001));
 
       // Stale after 30 days
       await withClock(Clock.fixed(t0.add(const Duration(days: 31))), () => service.refresh(bayArea));
-      expect(requests, 6);
+      expect(requests(), 3);
     });
 
     test("backs off when rate limited, and remembers it after a restart", () async {
-      int limited = 0;
-      final rateLimited = MockClient((request) async {
-        limited++;
-        return http.Response("Too Many Requests", 429);
-      });
+      openAip.core = (_) => http.Response("Too Many Requests", 429);
+      int limited() => openAip.coreRequests.length;
+      final rateLimited = openAip.client;
       final t0 = DateTime(2026, 1, 1);
       final service = OpenAipService(
           apiKey: "test-key", client: rateLimited, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
 
       await withClock(Clock.fixed(t0), () => service.refresh(bayArea));
-      // retries, then stops after the first endpoint fails
-      expect(limited, 4);
+      // retries, then gives up
+      expect(limited(), 4);
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 9))), () => service.refresh(bayArea));
-      expect(limited, 4);
+      expect(limited(), 4);
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 11))), () => service.refresh(bayArea));
-      expect(limited, 8);
+      expect(limited(), 8);
       // doubled: next try 20 minutes after the second failure
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 30))), () => service.refresh(bayArea));
-      expect(limited, 8);
+      expect(limited(), 8);
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 32))), () => service.refresh(bayArea));
-      expect(limited, 12);
+      expect(limited(), 12);
 
       // A fresh service (app restart) still waits
       await Future.delayed(Duration.zero);
@@ -317,38 +359,60 @@ void main() {
           apiKey: "test-key", client: rateLimited, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
       await restarted.init();
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 40))), () => restarted.refresh(bayArea));
-      expect(limited, 12);
+      expect(limited(), 12);
     });
 
     test("retries a short rate limit", () async {
-      int calls = 0;
-      final flaky = MockClient((request) async {
-        calls++;
-        if (calls == 1) return http.Response("Too Many Requests", 429);
-        return respond(request);
-      });
-      final service =
-          OpenAipService(apiKey: "test-key", client: flaky, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
+      openAip.core = (_) => openAip.coreRequests.length == 1 ? http.Response("Too Many Requests", 429) : null;
+      final service = OpenAipService(
+          apiKey: "test-key", client: openAip.client, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
       await withClock(Clock.fixed(DateTime(2026, 1, 1)), () => service.refresh(bayArea));
-      expect(calls, 3);
+      expect(requests(), 2);
       expect(service.airspaces, isNotEmpty);
       expect(service.airports, isNotEmpty);
     });
 
     test("honors Retry-After", () async {
-      int limited = 0;
-      final rateLimited = MockClient((request) async {
-        limited++;
-        return http.Response("Too Many Requests", 429, headers: {"retry-after": "3600"});
-      });
+      openAip.core = (_) => http.Response("Too Many Requests", 429, headers: {"retry-after": "3600"});
+      int limited() => openAip.coreRequests.length;
+      final rateLimited = openAip.client;
       final t0 = DateTime(2026, 1, 1);
       final service = OpenAipService(
           apiKey: "test-key", client: rateLimited, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
       await withClock(Clock.fixed(t0), () => service.refresh(bayArea));
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 30))), () => service.refresh(bayArea));
-      expect(limited, 1);
+      expect(limited(), 1);
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 61))), () => service.refresh(bayArea));
-      expect(limited, 2);
+      expect(limited(), 2);
+    });
+
+    test("only airspace while airports are hidden, then airports once shown", () async {
+      bool shown = false;
+      final store = MemoryOpenAipStore();
+      final service = OpenAipService(apiKey: "test-key", client: client, store: store, airportsShown: () => shown);
+      await withClock(Clock.fixed(DateTime(2026, 1, 1)), () => service.refresh(bayArea));
+      expect(requests(), 0);
+      expect(openAip.tileRequests, isNotEmpty);
+      expect(service.airspaces.single.id, "as_bay");
+      expect(store.airportCount, 0);
+      // Still fresh, while hidden
+      await withClock(Clock.fixed(DateTime(2026, 1, 2)), () => service.refresh(bayArea));
+      expect(store.areaCount, 1);
+
+      shown = true;
+      await withClock(Clock.fixed(DateTime(2026, 1, 3)), () => service.refresh(bayArea));
+      expect(requests(), 1);
+      expect(service.airports.single.id, "ap_bay");
+      expect(store.areaCount, 1);
+    });
+
+    test("offline area download skips airports while they're hidden", () async {
+      final service =
+          OpenAipService(apiKey: "test-key", client: client, store: MemoryOpenAipStore(), airportsShown: () => false);
+      expect(await service.downloadArea(LatLngBoundsSimple.around(bayArea, 1000)), isTrue);
+      expect(requests(), 0);
+      expect(service.store.airspaceCount, 1);
+      expect(service.store.airportCount, 0);
     });
 
     test("clear", () async {

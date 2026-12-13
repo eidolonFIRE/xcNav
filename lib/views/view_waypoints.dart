@@ -1,11 +1,10 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
 import 'package:fuzzywuzzy/fuzzywuzzy.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 
 // --- Dialogs
+import 'package:xcnav/dialogs/confirm_delete.dart';
 import 'package:xcnav/dialogs/save_plan.dart';
 
 // --- Providers
@@ -23,6 +22,7 @@ import 'package:xcnav/dialogs/edit_waypoint.dart';
 
 // --- Models
 import 'package:xcnav/models/waypoint.dart';
+import 'package:xcnav/services/windy_link.dart';
 
 class ViewWaypoints extends StatefulWidget {
   const ViewWaypoints({super.key});
@@ -115,6 +115,80 @@ class ViewWaypointsState extends State<ViewWaypoints> {
                 ),
               ));
             }));
+  }
+
+  void _editWaypoint(Waypoint waypoint) {
+    editWaypoint(context, waypoint)?.then((newWaypoint) {
+      if (newWaypoint != null && mounted) {
+        Provider.of<ActivePlan>(context, listen: false).updateWaypoint(newWaypoint);
+      }
+    });
+  }
+
+  void _saveToCollection(Waypoint waypoint) {
+    final plans = Provider.of<Plans>(context, listen: false);
+    showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+              title: Text(plans.loadedPlans.isEmpty
+                  ? "Oops, make a collection in Waypoints menu first!"
+                  : "Save waypoint into:"),
+              children: plans.loadedPlans.keys
+                  .map((name) => SimpleDialogOption(onPressed: () => Navigator.pop(context, name), child: Text(name)))
+                  .toList(),
+            )).then((value) {
+      if (value != null) {
+        plans.loadedPlans[value]?.waypoints[waypoint.id] = Waypoint.from(waypoint);
+      }
+    });
+  }
+
+  void _deleteWaypoint(Waypoint waypoint) {
+    confirmDelete(context, "dialog.confirm.delete_waypoint".tr(args: [waypoint.name])).then((confirmed) {
+      if (confirmed && mounted) {
+        Provider.of<ActivePlan>(context, listen: false).removeWaypoint(waypoint.id);
+      }
+    });
+  }
+
+  /// The "⋮" menu at the end of each waypoint in the list.
+  Widget waypointMenu(BuildContext context, Waypoint waypoint, {required bool isSelected}) {
+    return PopupMenuButton<_WaypointAction>(
+      icon: Icon(Icons.more_vert, color: isSelected ? Colors.black : Colors.white),
+      onSelected: (action) {
+        switch (action) {
+          case _WaypointAction.edit:
+            _editWaypoint(waypoint);
+          case _WaypointAction.saveToCollection:
+            _saveToCollection(waypoint);
+          case _WaypointAction.windy:
+            openWindyForecast(waypoint);
+          case _WaypointAction.delete:
+            _deleteWaypoint(waypoint);
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: _WaypointAction.edit,
+          child: ListTile(leading: const Icon(Icons.edit), title: Text("btn.Edit".tr())),
+        ),
+        PopupMenuItem(
+          value: _WaypointAction.saveToCollection,
+          child: ListTile(leading: const Icon(Icons.playlist_add), title: Text("btn.save_to_collection".tr())),
+        ),
+        PopupMenuItem(
+          value: _WaypointAction.windy,
+          child: ListTile(leading: const Icon(Icons.air), title: Text("btn.windy_forecast".tr())),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: _WaypointAction.delete,
+          child: ListTile(
+              leading: const Icon(Icons.delete, color: Colors.red),
+              title: Text("btn.Delete".tr(), style: const TextStyle(color: Colors.red))),
+        ),
+      ],
+    );
   }
 
   @override
@@ -299,81 +373,22 @@ class ViewWaypointsState extends State<ViewWaypoints> {
                 return ListView.builder(
                   // primary: true,
                   itemCount: items.length,
-                  itemBuilder: (context, i) => Slidable(
+                  itemBuilder: (context, i) => WaypointCard(
                     key: ValueKey(items[i]),
-                    dragStartBehavior: DragStartBehavior.start,
-                    startActionPane: ActionPane(extentRatio: 0.15, motion: const ScrollMotion(), children: [
-                      SlidableAction(
-                        onPressed: (e) => {activePlan.removeWaypoint(items[i].id)},
-                        icon: Icons.delete,
-                        backgroundColor: Colors.red,
-                        foregroundColor: Colors.white,
-                      ),
-                    ]),
-                    endActionPane: ActionPane(
-                      extentRatio: 0.3,
-                      motion: const ScrollMotion(),
-                      children: [
-                        SlidableAction(
-                          onPressed: (e) {
-                            editWaypoint(
-                              context,
-                              items[i],
-                            )?.then((newWaypoint) {
-                              if (newWaypoint != null) {
-                                // --- Update selected waypoint
-                                if (context.mounted) {
-                                  Provider.of<ActivePlan>(context, listen: false).updateWaypoint(newWaypoint);
-                                }
-                              }
-                            });
-                          },
-                          icon: Icons.edit,
-                          backgroundColor: Colors.grey.shade400,
-                          foregroundColor: Colors.black,
-                        ),
-                        SlidableAction(
-                          onPressed: (e) {
-                            showDialog<String>(
-                                context: context,
-                                builder: (context) => SimpleDialog(
-                                      title: Text(Provider.of<Plans>(context, listen: false).loadedPlans.isEmpty
-                                          ? "Oops, make a collection in Waypoints menu first!"
-                                          : "Save waypoint into:"),
-                                      children: Provider.of<Plans>(context, listen: false)
-                                          .loadedPlans
-                                          .keys
-                                          .map((name) => SimpleDialogOption(
-                                              onPressed: () => Navigator.pop(context, name), child: Text(name)))
-                                          .toList(),
-                                    )).then((value) {
-                              if (value != null && context.mounted) {
-                                Provider.of<Plans>(context, listen: false).loadedPlans[value]?.waypoints[items[i].id] =
-                                    Waypoint.from(items[i]);
-                              }
-                            });
-                          },
-                          icon: Icons.playlist_add,
-                          backgroundColor: Colors.grey.shade400,
-                          foregroundColor: Colors.black,
-                        )
-                      ],
-                    ),
-                    child: WaypointCard(
-                      waypoint: items[i],
-                      index: i,
-                      refLatlng: myTelemetry.geo?.latlng,
-                      onSelect: () {
-                        debugPrint("Selected ${items[i].id} (prev: ${activePlan.selectedWp}");
-                        if (activePlan.selectedWp == items[i].id) {
-                          // Deselect
-                          activePlan.selectedWp = null;
-                        } else {
-                          activePlan.selectedWp = items[i].id;
-                        }
-                      },
-                      isSelected: items[i].id == activePlan.selectedWp,
-                    ),
+                    waypoint: items[i],
+                    index: i,
+                    refLatlng: myTelemetry.geo?.latlng,
+                    onSelect: () {
+                      debugPrint("Selected ${items[i].id} (prev: ${activePlan.selectedWp}");
+                      if (activePlan.selectedWp == items[i].id) {
+                        // Deselect
+                        activePlan.selectedWp = null;
+                      } else {
+                        activePlan.selectedWp = items[i].id;
+                      }
+                    },
+                    isSelected: items[i].id == activePlan.selectedWp,
+                    trailing: waypointMenu(context, items[i], isSelected: items[i].id == activePlan.selectedWp),
                   ),
                 );
               }),
@@ -393,3 +408,5 @@ class ViewWaypointsState extends State<ViewWaypoints> {
     });
   }
 }
+
+enum _WaypointAction { edit, saveToCollection, windy, delete }
