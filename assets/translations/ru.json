@@ -224,7 +224,8 @@
       "check_clear_avatars": "Удалить все аватары?",
       "merge_logs": "Объединить эти два журнала в один полёт?",
       "delete_log": "Удалить этот журнал?",
-      "delete_plan": "Удалить этот план?"
+      "delete_plan": "Удалить этот план?",
+      "delete_waypoint": "Удалить точку «{}»?"
     },
     "warn": {
       "clear_all_waypoints_in_group": "Это удалит все путевые точки для всех в группе!",
@@ -264,7 +265,9 @@
     "Load_All": "Загрузить всё",
     "Load_Selected": "Загрузить выбранное",
     "import": "Импорт",
-    "export_all": "Экспортировать все"
+    "export_all": "Экспортировать все",
+    "save_to_collection": "Сохранить в коллекцию",
+    "windy_forecast": "Прогноз Windy"
   },
   "Library": "Библиотека",
   "Search": "Поиск",
