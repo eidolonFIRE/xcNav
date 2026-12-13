@@ -1,10 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/models/airspace.dart';
@@ -12,73 +10,9 @@ import 'package:xcnav/services/openaip_service.dart';
 import 'package:xcnav/services/openaip_store.dart';
 import 'package:xcnav/services/openaip_tiles.dart';
 
-// --- A tiny Mapbox vector tile writer, enough for OpenAIP-like tiles
-
-List<int> _varint(int v) {
-  final out = <int>[];
-  while (v >= 0x80) {
-    out.add((v & 0x7f) | 0x80);
-    v >>= 7;
-  }
-  out.add(v);
-  return out;
-}
-
-List<int> _key(int field, int wire) => _varint((field << 3) | wire);
-List<int> _bytes(int field, List<int> data) => [..._key(field, 2), ..._varint(data.length), ...data];
-List<int> _packed(int field, List<int> values) => _bytes(field, values.expand(_varint).toList());
-int _zz(int n) => n >= 0 ? n * 2 : -n * 2 - 1;
-
-List<int> _value(Object v) => switch (v) {
-      String s => _bytes(1, utf8.encode(s)),
-      bool b => [..._key(7, 0), ..._varint(b ? 1 : 0)],
-      int i => [..._key(4, 0), ..._varint(i)],
-      _ => throw ArgumentError(v),
-    };
-
-/// Polygon rings or a point, in tile units
-typedef _Feature = ({int type, Map<String, Object> tags, List<List<(int, int)>> geometry});
-
-Uint8List _tile(Map<String, List<_Feature>> layers) {
-  final out = <int>[];
-  for (final MapEntry(key: name, value: features) in layers.entries) {
-    final keys = <String>[], values = <Object>[];
-    final feats = <int>[];
-    for (final f in features) {
-      final tags = <int>[];
-      f.tags.forEach((k, v) {
-        if (!keys.contains(k)) keys.add(k);
-        if (!values.contains(v)) values.add(v);
-        tags.addAll([keys.indexOf(k), values.indexOf(v)]);
-      });
-      final geom = <int>[];
-      int cx = 0, cy = 0;
-      for (final ring in f.geometry) {
-        geom.add((1 & 7) | (1 << 3));
-        geom.addAll([_zz(ring.first.$1 - cx), _zz(ring.first.$2 - cy)]);
-        (cx, cy) = ring.first;
-        if (ring.length > 1) {
-          geom.add((2 & 7) | ((ring.length - 1) << 3));
-          for (final p in ring.skip(1)) {
-            geom.addAll([_zz(p.$1 - cx), _zz(p.$2 - cy)]);
-            (cx, cy) = p;
-          }
-          geom.add((7 & 7) | (1 << 3));
-        }
-      }
-      feats.addAll(_bytes(2, [..._packed(2, tags), ..._key(3, 0), ..._varint(f.type), ..._packed(4, geom)]));
-    }
-    out.addAll(_bytes(3, [
-      ..._bytes(1, utf8.encode(name)),
-      ...feats,
-      for (final k in keys) ..._bytes(3, utf8.encode(k)),
-      for (final v in values) ..._bytes(4, _value(v)),
-      ..._key(5, 0),
-      ..._varint(4096),
-    ]));
-  }
-  return Uint8List.fromList(out);
-}
+import 'airport_info_test.dart' show openAipAirport;
+import 'airspace_test.dart' show openAipItem;
+import 'openaip_fake.dart';
 
 const _classC = <String, Object>{
   "source_id": "abc123",
@@ -103,7 +37,7 @@ List<OpenAipTile> _squareOverFourTiles({int z = openAipTileZoom, int baseX = 82,
       x: baseX + dx,
       y: baseY + dy,
       z: z,
-      data: _tile({
+      data: encodeTile({
         "airspaces": [
           (
             type: 3,
@@ -153,7 +87,7 @@ LatLng _global(double gx, double gy, {int z = openAipTileZoom, int baseX = 82, i
 
 void main() {
   test("decodes a vector tile", () {
-    final layers = decodeVectorTile(_tile({
+    final layers = decodeVectorTile(encodeTile({
       "airspaces": [
         (type: 3, tags: _classC, geometry: [
           [(10, 20), (30, 20), (30, 40)]
@@ -206,7 +140,7 @@ void main() {
         x: 0,
         y: 0,
         z: 1,
-        data: _tile({
+        data: encodeTile({
           "airports": [
             (type: 1, tags: <String, Object>{
               "source_id": "x",
@@ -234,44 +168,96 @@ void main() {
   group("service", () {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
-    final squareTiles = {for (final t in _squareOverFourTiles()) "${t.z}/${t.x}/${t.y}": t.data};
-    http.Response tileServer(http.Request request) {
-      if (request.url.host == "api.core.openaip.net") return http.Response("<html>403 Forbidden</html>", 403);
-      final key = request.url.path.split("/").skip(4).join("/").replaceAll(".pbf", "");
-      final data = squareTiles[key];
-      return data == null ? http.Response("", 204) : http.Response.bytes(data, 200);
-    }
+    // Square from (37, -122) to (38, -121), and Palo Alto airport
+    FakeOpenAip fake() => FakeOpenAip(airspaces: [openAipItem()], airports: [openAipAirport()]);
 
-    test("falls back to the map tiles when the core API is blocked", () async {
+    test("airspace from the tiles, airports whole from the core API", () async {
+      final openAip = fake();
       final store = MemoryOpenAipStore();
-      final service = OpenAipService(
-          apiKey: "test-key", client: MockClient((r) async => tileServer(r)), store: store, rateLimitWait: Duration.zero);
-      await service.refresh(_global(4000, 4000));
+      final service =
+          OpenAipService(apiKey: "test-key", client: openAip.client, store: store, rateLimitWait: Duration.zero);
+      await service.refresh(const LatLng(37.5, -121.5));
       expect(store.airspaceCount, 1);
       expect(store.airportCount, 1);
-      expect(service.airspaces.single.name, "TEST CLASS C");
+      final airspace = service.airspaces.single;
+      expect(airspace.name, "TEST CLASS C");
+      final core = Airspace.fromOpenAip(openAipItem())!;
+      expect(airspace.lower.toString(), core.lower.toString());
+      expect(airspace.upper.toString(), core.upper.toString());
+      expect(airspace.type, core.type);
+      expect(airspace.icaoClass, core.icaoClass);
+      expect(airspace.containsPoint(const LatLng(37.5, -121.5)), isTrue);
+      expect(airspace.containsPoint(const LatLng(37.5, -120.9)), isFalse);
+      // Everything the core API has, frequencies included
+      expect(service.airports.single.hasTower, isTrue);
+      expect(service.airports.single.frequencies.length, 3);
+
+      expect(openAip.tileRequests, isNotEmpty);
+      expect(openAip.tileRequests.first.headers["x-openaip-api-key"], "test-key");
+      expect(openAip.coreRequests.single.url.path, "/api/airports");
+      expect(openAip.coreRequests.single.url.queryParametersAll["id"], ["apt1"]);
+    });
+
+    test("an airport the core API doesn't return keeps what the tiles have", () async {
+      final openAip = fake()..core = (_) => http.Response(jsonEncode({"page": 1, "items": []}), 200);
+      final service = OpenAipService(
+          apiKey: "test-key", client: openAip.client, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
+      await service.refresh(const LatLng(37.5, -121.5));
+      expect(service.airports.single.name, "PALO ALTO");
+      expect(service.airports.single.hasTower, isFalse);
+    });
+
+    test("no core API request for an empty area", () async {
+      final openAip = FakeOpenAip();
+      final service = OpenAipService(
+          apiKey: "test-key", client: openAip.client, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
+      await service.refresh(const LatLng(10, 10));
+      expect(openAip.coreRequests, isEmpty);
+      expect(service.store.areaCount, 1);
     });
 
     test("downloads airspace for an offline map area", () async {
       final store = MemoryOpenAipStore();
-      final service = OpenAipService(
-          apiKey: "test-key", client: MockClient((r) async => tileServer(r)), store: store, rateLimitWait: Duration.zero);
-      final area = LatLngBoundsSimple.fromPoints([_global(3500, 3500), _global(4500, 4500)]);
+      final service =
+          OpenAipService(apiKey: "test-key", client: fake().client, store: store, rateLimitWait: Duration.zero);
+      final area = LatLngBoundsSimple.fromPoints([const LatLng(37.4, -121.6), const LatLng(37.6, -121.4)]);
       expect(await service.downloadArea(area), isTrue);
       expect(store.airspaceCount, 1);
       // Counts as a fresh download around the area
-      expect(store.areaNear(_global(4000, 4000), 1000, DateTime(2000)), isNotNull);
+      expect(store.areaNear(const LatLng(37.5, -121.5), 1000, DateTime(2000)), isNotNull);
+    });
+
+    test("offline area download waits for a download around the pilot", () async {
+      final openAip = fake();
+      final service = OpenAipService(
+          apiKey: "test-key", client: openAip.client, store: MemoryOpenAipStore(), rateLimitWait: Duration.zero);
+      final refresh = service.refresh(const LatLng(37.5, -121.5));
+      final area = LatLngBoundsSimple.fromPoints([const LatLng(37.4, -121.6), const LatLng(37.6, -121.4)]);
+      final download = service.downloadArea(area);
+      await refresh;
+      expect(openAip.coreRequests.length, 1);
+      expect(await download, isTrue);
+      expect(openAip.coreRequests.length, 2);
     });
 
     test("nothing saved when a tile fails", () async {
+      final openAip = fake()..tiles = (_) => http.Response("busy", 500);
       final store = MemoryOpenAipStore();
-      final service = OpenAipService(
-          apiKey: "test-key",
-          client: MockClient((r) async => http.Response("busy", 500)),
-          store: store,
-          rateLimitWait: Duration.zero);
-      expect(await service.downloadArea(LatLngBoundsSimple.around(_global(4000, 4000), 1000)), isFalse);
+      final service =
+          OpenAipService(apiKey: "test-key", client: openAip.client, store: store, rateLimitWait: Duration.zero);
+      expect(await service.downloadArea(LatLngBoundsSimple.around(const LatLng(37.5, -121.5), 1000)), isFalse);
       expect(store.airspaceCount, 0);
+      expect(openAip.coreRequests, isEmpty);
+    });
+
+    test("nothing saved when the core API fails", () async {
+      final openAip = fake()..core = (_) => http.Response("nope", 401);
+      final store = MemoryOpenAipStore();
+      final service =
+          OpenAipService(apiKey: "test-key", client: openAip.client, store: store, rateLimitWait: Duration.zero);
+      expect(await service.downloadArea(LatLngBoundsSimple.around(const LatLng(37.5, -121.5), 1000)), isFalse);
+      expect(store.airspaceCount, 0);
+      expect(store.areaCount, 0);
     });
   });
 }

@@ -220,7 +220,7 @@ class OfflineMapService with ChangeNotifier {
 
       // Airspace and airports for the area too, with floors and ceilings for the side view
       if (!_stopRequested && !await openAipService.downloadArea(LatLngBoundsSimple.fromPoints(area.outline))) {
-        debugPrint("Offline maps: airspace for ${area.id} didn't download");
+        error("Offline maps: airspace didn't download", attributes: {"areaId": area.id});
       }
     } catch (e, trace) {
       error("Offline maps: download failed", errorMessage: e.toString(), errorStackTrace: trace);

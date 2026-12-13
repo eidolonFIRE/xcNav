@@ -16,7 +16,10 @@ import 'package:xcnav/services/openaip_store.dart';
 import 'package:xcnav/services/openaip_tiles.dart';
 import 'package:xcnav/util.dart';
 
-/// Loads airspace and airports around the pilot from the OpenAIP core API (v2).
+/// Loads airspace and airports around the pilot from OpenAIP.
+///
+/// The core API (v2) no longer answers area queries, so airspace comes from the vector map tiles (see
+/// `openaip_tiles.dart`). The tiles also say which airports are in the area, and the core API gives them whole by id.
 ///
 /// Downloads are kept in an ObjectBox database ([OpenAipStore]) that grows as the pilot flies new areas, so the data
 /// is available offline and between app uses.
@@ -51,8 +54,8 @@ class OpenAipService with ChangeNotifier {
   /// Reload from the database once we're this far from the last load center
   static const reloadDistance = 25000.0;
 
-  static const _pageLimit = 1000;
-  static const _maxPages = 10;
+  /// Items asked for in one core API request (by id). Keeps the URL under 3 KB.
+  static const _idsPerRequest = 100;
 
   final String apiKey;
   final http.Client? _client;
@@ -72,10 +75,9 @@ class OpenAipService with ChangeNotifier {
   List<AirportInfo> airports = [];
 
   LatLng? _loadedCenter;
-  bool _busy = false;
 
-  /// The last core API request was refused outright (403), so read the vector map tiles instead
-  bool _coreBlocked = false;
+  /// A download is running
+  bool _busy = false;
 
   /// Don't download before this. (Persisted so app restarts don't hammer the API after a failure.)
   DateTime? _nextAttempt;
@@ -126,35 +128,21 @@ class OpenAipService with ChangeNotifier {
       if (store.areaNear(center, refetchDistance, clock.now().subtract(maxAge)) != null) return;
       if (_nextAttempt != null && clock.now().isBefore(_nextAttempt!)) return;
 
-      final client = _client ?? http.Client();
-      try {
-        // One after the other, to go easy on the API rate limit.
-        var fetchedAirspaces = await fetchAirspaces(center, client: client);
-        var fetchedAirports = fetchedAirspaces != null ? await fetchAirports(center, client: client) : null;
-        // The core API blocks area queries now (403), but the vector map tiles carry the same data
-        if ((fetchedAirspaces == null || fetchedAirports == null) && _coreBlocked) {
-          final fromTiles = await fetchOpenAipTiles(LatLngBoundsSimple.around(center, fetchRadius),
-              apiKey: apiKey, client: client);
-          fetchedAirspaces = fromTiles?.airspaces;
-          fetchedAirports = fromTiles?.airports;
-        }
-        if (fetchedAirspaces == null || fetchedAirports == null) {
-          _backOff();
-        } else {
-          _retryDelay = retryInterval;
-          _setNextAttempt(null);
-          debugPrint("Fetched ${fetchedAirspaces.length} airspaces, ${fetchedAirports.length} airports.");
-          store.putDownload(
-              center: center,
-              radius: fetchRadius,
-              downloadedAt: clock.now(),
-              // Store everything, so changes to what's relevant apply to cached data too.
-              airspaces: fetchedAirspaces,
-              airports: fetchedAirports);
-          _load(center);
-        }
-      } finally {
-        if (_client == null) client.close();
+      final fetched = await fetchArea(LatLngBoundsSimple.around(center, fetchRadius));
+      if (fetched == null) {
+        _backOff();
+      } else {
+        _retryDelay = retryInterval;
+        _setNextAttempt(null);
+        debugPrint("Fetched ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
+        store.putDownload(
+            center: center,
+            radius: fetchRadius,
+            downloadedAt: clock.now(),
+            // Store everything, so changes to what's relevant apply to cached data too.
+            airspaces: fetched.airspaces,
+            airports: fetched.airports);
+        _load(center);
       }
     } catch (err, trace) {
       error("OpenAIP refresh failed", errorMessage: err.toString(), errorStackTrace: trace);
@@ -191,23 +179,35 @@ class OpenAipService with ChangeNotifier {
   /// the saved area counts as a fresh download there). True when saved.
   Future<bool> downloadArea(LatLngBoundsSimple area) async {
     if (!_hasKey) return false;
-    final center = LatLng((area.north + area.south) / 2, (area.east + area.west) / 2);
-    final around = LatLngBoundsSimple.around(center, fetchRadius);
-    final bounds = LatLngBoundsSimple(max(area.north, around.north), min(area.south, around.south),
-        max(area.east, around.east), min(area.west, around.west));
-    final fetched = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: _client);
-    if (fetched == null) return false;
-    debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
-    store.putDownload(
-        center: center,
-        // Old items are only dropped inside this circle, so keep it inside what was downloaded
-        radius: min(latlngCalc.distance(center, LatLng(bounds.north, center.longitude)),
-            latlngCalc.distance(center, LatLng(center.latitude, bounds.east))),
-        downloadedAt: clock.now(),
-        airspaces: fetched.airspaces,
-        airports: fetched.airports);
-    if (_loadedCenter != null) _load(_loadedCenter!);
-    return true;
+    // Wait for a download around the pilot to finish, so the two don't write over each other
+    while (_busy) {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+    _busy = true;
+    try {
+      final center = LatLng((area.north + area.south) / 2, (area.east + area.west) / 2);
+      final around = LatLngBoundsSimple.around(center, fetchRadius);
+      final bounds = LatLngBoundsSimple(max(area.north, around.north), min(area.south, around.south),
+          max(area.east, around.east), min(area.west, around.west));
+      final fetched = await fetchArea(bounds);
+      if (fetched == null) return false;
+      debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
+      store.putDownload(
+          center: center,
+          // Old items are only dropped inside this circle, so keep it inside what was downloaded
+          radius: min(latlngCalc.distance(center, LatLng(bounds.north, center.longitude)),
+              latlngCalc.distance(center, LatLng(center.latitude, bounds.east))),
+          downloadedAt: clock.now(),
+          airspaces: fetched.airspaces,
+          airports: fetched.airports);
+      if (_loadedCenter != null) _load(_loadedCenter!);
+      return true;
+    } catch (err, trace) {
+      error("OpenAIP area download failed", errorMessage: err.toString(), errorStackTrace: trace);
+      return false;
+    } finally {
+      _busy = false;
+    }
   }
 
   /// Pull cached items around [center] from the database
@@ -233,26 +233,42 @@ class OpenAipService with ChangeNotifier {
   /// Airspaces containing [point]
   List<Airspace> airspacesAt(LatLng point) => airspaces.where((e) => e.containsPoint(point)).toList();
 
-  /// Fetch all pages of airspace around [center]. Returns null on failure.
-  Future<List<Airspace>?> fetchAirspaces(LatLng center, {http.Client? client}) =>
-      _fetchAll("airspaces", center, Airspace.fromOpenAip, client: client);
+  /// Airspace and airports in [bounds]. Returns null on failure.
+  Future<({List<Airspace> airspaces, List<AirportInfo> airports})?> fetchArea(LatLngBoundsSimple bounds) async {
+    final client = _client ?? http.Client();
+    try {
+      final fromTiles = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: client);
+      if (fromTiles == null) return null;
+      // The tiles only have an airport's main frequency, so get the airports whole. (Tower or not comes from these.)
+      final fetchedAirports = await fetchAirports(fromTiles.airports.map((e) => e.id), client: client);
+      if (fetchedAirports == null) return null;
+      final byId = {for (final e in fetchedAirports) e.id: e};
+      return (
+        airspaces: fromTiles.airspaces,
+        // Keep what the tiles have for any the core API didn't return
+        airports: [for (final e in fromTiles.airports) byId[e.id] ?? e],
+      );
+    } finally {
+      if (_client == null) client.close();
+    }
+  }
 
-  /// Fetch all pages of airports around [center]. Returns null on failure.
-  Future<List<AirportInfo>?> fetchAirports(LatLng center, {http.Client? client}) =>
-      _fetchAll("airports", center, AirportInfo.fromOpenAip, client: client);
+  /// Fetch airports by core API id. Returns null on failure.
+  Future<List<AirportInfo>?> fetchAirports(Iterable<String> ids, {http.Client? client}) =>
+      _fetchAll("airports", ids, AirportInfo.fromOpenAip, client: client);
 
-  Future<List<T>?> _fetchAll<T extends Object>(String endpoint, LatLng center, T? Function(Map<String, dynamic>) parse,
+  Future<List<T>?> _fetchAll<T extends Object>(
+      String endpoint, Iterable<String> ids, T? Function(Map<String, dynamic>) parse,
       {http.Client? client}) async {
     final httpClient = client ?? _client ?? http.Client();
     try {
       final List<T> results = [];
-      int? page = 1;
-      for (int i = 0; i < _maxPages && page != null; i++) {
+      final all = ids.toList();
+      for (int i = 0; i < all.length; i += _idsPerRequest) {
+        final chunk = all.skip(i).take(_idsPerRequest).toList();
         final uri = Uri.parse("$_apiUrl/$endpoint").replace(queryParameters: {
-          "pos": "${center.latitude.toStringAsFixed(4)},${center.longitude.toStringAsFixed(4)}",
-          "dist": fetchRadius.round().toString(),
-          "limit": _pageLimit.toString(),
-          "page": page.toString(),
+          "id": chunk,
+          "limit": chunk.length.toString(),
         });
         var response = await httpClient.get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"});
         for (int retry = 1;
@@ -263,7 +279,6 @@ class OpenAipService with ChangeNotifier {
           response = await httpClient.get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"});
         }
         if (response.statusCode != 200) {
-          _coreBlocked = response.statusCode == 403;
           if (response.statusCode == 429) {
             final seconds = int.tryParse(response.headers["retry-after"] ?? "");
             if (seconds != null) _retryAfter = Duration(seconds: seconds);
@@ -275,15 +290,8 @@ class OpenAipService with ChangeNotifier {
           });
           return null;
         }
-        // Pages can be several MB, so parse off the UI thread.
-        final parsed = await compute(_parsePage<T>, (body: response.body, parse: parse));
-        results.addAll(parsed.items);
-        // `nextPage` isn't always given, so a full page also means there could be more.
-        if (parsed.nextPage != null && parsed.nextPage != page) {
-          page = parsed.nextPage;
-        } else {
-          page = parsed.itemCount >= _pageLimit ? page + 1 : null;
-        }
+        // Responses can be several MB, so parse off the UI thread.
+        results.addAll(await compute(_parseItems<T>, (body: response.body, parse: parse)));
       }
       return results;
     } catch (err, trace) {
@@ -296,15 +304,9 @@ class OpenAipService with ChangeNotifier {
   }
 }
 
-({List<T> items, int? nextPage, int itemCount}) _parsePage<T extends Object>(
-    ({String body, T? Function(Map<String, dynamic>) parse}) args) {
-  final data = jsonDecode(args.body);
-  final items = data["items"] as List? ?? [];
-  return (
-    items: items.whereType<Map<String, dynamic>>().map(args.parse).nonNulls.toList(),
-    nextPage: data["nextPage"] is int ? data["nextPage"] : null,
-    itemCount: items.length,
-  );
+List<T> _parseItems<T extends Object>(({String body, T? Function(Map<String, dynamic>) parse}) args) {
+  final items = jsonDecode(args.body)["items"] as List? ?? [];
+  return items.whereType<Map<String, dynamic>>().map(args.parse).nonNulls.toList();
 }
 
 final openAipService = OpenAipService();

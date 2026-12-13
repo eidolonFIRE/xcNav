@@ -3,13 +3,10 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/models/airspace.dart';
 import 'package:xcnav/models/geo.dart';
-import 'package:xcnav/services/openaip_service.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/widgets/elevation_plot.dart';
 
@@ -177,59 +174,6 @@ void main() {
     test("skips far away airspace", () {
       final probes = [const AirspaceProbe(0, LatLng(10, 10), 0)];
       expect(airspaceCrossSection(probes, [airspace]), isEmpty);
-    });
-  });
-
-  group("OpenAipService", () {
-    test("fetches all pages from the v2 API", () async {
-      final requests = <http.Request>[];
-      final client = MockClient((request) async {
-        requests.add(request);
-        final page = int.parse(request.url.queryParameters["page"]!);
-        return http.Response(
-            jsonEncode({
-              "page": page,
-              "limit": 1000,
-              "totalCount": 3,
-              "totalPages": 2,
-              if (page == 1) "nextPage": 2,
-              "items": page == 1 ? [openAipItem(), openAipItem(type: 10)] : [openAipItem(name: "SECOND")],
-            }),
-            200);
-      });
-      final service = OpenAipService(apiKey: "test-key", client: client);
-      final result = await service.fetchAirspaces(const LatLng(37.5, -121.5));
-
-      expect(result!.map((e) => e.name), ["TEST CLASS C", "TEST CLASS C", "SECOND"]);
-      expect(requests.length, 2);
-      expect(requests.first.url.host, "api.core.openaip.net");
-      expect(requests.first.url.path, "/api/airspaces");
-      expect(requests.first.url.queryParameters["pos"], "37.5000,-121.5000");
-      expect(requests.first.headers["x-openaip-api-key"], "test-key");
-    });
-
-    test("keeps paging on a full page without nextPage", () async {
-      final pages = <int>[];
-      final client = MockClient((request) async {
-        final page = int.parse(request.url.queryParameters["page"]!);
-        pages.add(page);
-        return http.Response(
-            jsonEncode({
-              "page": page,
-              "limit": 1000,
-              "items": List.generate(page == 1 ? 1000 : 5, (_) => openAipItem()),
-            }),
-            200);
-      });
-      final result =
-          await OpenAipService(apiKey: "test-key", client: client).fetchAirspaces(const LatLng(37.5, -121.5));
-      expect(pages, [1, 2]);
-      expect(result!.length, 1005);
-    });
-
-    test("returns null on error", () async {
-      final service = OpenAipService(apiKey: "test-key", client: MockClient((_) async => http.Response("nope", 401)));
-      expect(await service.fetchAirspaces(const LatLng(37.5, -121.5)), isNull);
     });
   });
 

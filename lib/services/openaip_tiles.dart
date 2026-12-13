@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import 'package:xcnav/datadog.dart';
 import 'package:xcnav/models/airport_info.dart';
 import 'package:xcnav/models/airspace.dart';
 
@@ -12,10 +13,14 @@ import 'package:xcnav/models/airspace.dart';
 //
 // OpenAIP data from its vector map tiles
 //
-// The core API's area queries (`/api/airspaces?pos=...`) are blocked for apps since late Nov 2026 (Cloudflare 403,
-// whatever the key: github.com/openAIP/openaip/issues/483). The vector tiles still work with the same key, and they
-// carry everything we use: airspace outlines with their floors and ceilings, and airports. Each airspace comes cut
-// into one piece per tile, so the pieces are stitched back together here.
+// The core API dropped its area queries (`pos`/`dist`, `bbox`) in late Nov 2026: they answer with a Cloudflare 403,
+// whatever the key (github.com/openAIP/openaip/issues/483). The vector tiles still work with the same key, and they
+// carry airspace outlines with their floors and ceilings, and airports. Each airspace comes cut into one piece per
+// tile, so the pieces are stitched back together here.
+//
+// Airports in the tiles have only their main frequency, so the service gets them whole from the core API by id.
+// Airspace can't be looked up that way: imported airspace (e.g. the US, from the FAA) gets new ids on each import, and
+// the tiles can lag behind.
 //
 // ============================================================================================
 
@@ -542,7 +547,7 @@ List<List<Point<double>>> _joinChains(List<List<Point<double>>> chains) {
       if (points.length < 3) continue;
       final simplified = simplifyRing(points, _simplifyTolerance);
       airspaces.add(Airspace(
-          // Same ids as the core API, so its downloads and these replace each other
+          // The core API's id (when the tiles were made), so the same airspace from another download replaces this one
           id: i == 0 ? id : "${id}_$i",
           name: tags["name"]?.toString() ?? "",
           type: _airspaceTypes[tags["type"]?.toString().toLowerCase()] ?? 0,
@@ -602,19 +607,21 @@ Future<({List<Airspace> airspaces, List<AirportInfo> airports})?> fetchOpenAipTi
         if (response.statusCode == 204 || response.statusCode == 404) {
           return (x: x, y: y, z: openAipTileZoom, data: Uint8List(0));
         }
-        if (response.statusCode != 200) {
-          debugPrint("OpenAIP tile $openAipTileZoom/$x/$y: HTTP ${response.statusCode}");
-          return null;
-        }
+        if (response.statusCode != 200) return response.statusCode;
         return (x: x, y: y, z: openAipTileZoom, data: response.bodyBytes);
       }));
-      if (results.any((e) => e == null)) return null;
-      tiles.addAll(results.nonNulls);
+      final failed = results.whereType<int>();
+      if (failed.isNotEmpty) {
+        error("OpenAIP tiles failed",
+            errorMessage: "HTTP ${failed.first}", attributes: {"statusCode": failed.first.toString()});
+        return null;
+      }
+      tiles.addAll(results.whereType<OpenAipTile>());
     }
     debugPrint("OpenAIP: read ${tiles.length} tiles");
     return await compute(parseOpenAipTiles, tiles);
-  } catch (err) {
-    debugPrint("OpenAIP tiles failed: $err");
+  } catch (err, trace) {
+    error("OpenAIP tiles failed", errorMessage: err.toString(), errorStackTrace: trace);
     return null;
   } finally {
     if (client == null) httpClient.close();
