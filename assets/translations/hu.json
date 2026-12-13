@@ -1,4 +1,12 @@
 {
+    "power_save": {
+        "title_ios": "Az Alacsony energiamód be van kapcsolva",
+        "title_android": "Az energiatakarékos mód be van kapcsolva",
+        "message_ios": "Az Alacsony energiamód lassítja a GPS-frissítéseket és a háttértevékenységet, ami hiányokat okozhat a repülési naplóban és késleltetheti a figyelmeztetéseket.\nRepülés előtt kapcsold ki az Alacsony energiamódot.",
+        "message_android": "Az energiatakarékos mód lassítja a GPS-frissítéseket, és a háttérben szüneteltetheti az xcNavot, ami hiányokat okozhat a repülési naplóban és késleltetheti a figyelmeztetéseket.\nRepülés előtt kapcsold ki az energiatakarékos módot.",
+        "snackbar_ios": "Az Alacsony energiamód be van kapcsolva, a repülési napló és a figyelmeztetések sérülhetnek",
+        "snackbar_android": "Az energiatakarékos mód be van kapcsolva, a repülési napló és a figyelmeztetések sérülhetnek"
+    },
     "meshtastic": {
         "title": "Meshtastic",
         "status_disconnected": "Rádió leválasztva",

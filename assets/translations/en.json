@@ -1,4 +1,12 @@
 {
+    "power_save": {
+        "title_ios": "Low Power Mode is on",
+        "title_android": "Battery saver is on",
+        "message_ios": "Low Power Mode slows GPS updates and background activity causing gaps in flight logs and delaying alerts.\nTurn Low Power Mode off before flying.",
+        "message_android": "Battery saver mode slows GPS updates and may pause xcNav in the background causing gaps in flight logs and delaying alerts.\nTurn battery saver off before flying.",
+        "snackbar_ios": "Low Power Mode is on, flight log and alerts may suffer",
+        "snackbar_android": "Battery saver is on, flight log and alerts may suffer"
+    },
     "meshtastic": {
         "title": "Meshtastic",
         "status_disconnected": "Radio disconnected",
