@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:clock/clock.dart';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 /// Decides when to warn that the phone's battery saver is on.
@@ -29,10 +31,11 @@ class PowerSaveWarner {
   }
 }
 
-const powerSaveTitle = "Battery saver is on";
-const powerSaveMessage = "Battery saver slows GPS updates and lets the phone pause xcNav in the background. "
-    "Flight logs get gaps and jumps, and alerts can come late.\n\n"
-    "Turn battery saver off before flying.";
+/// iOS calls it Low Power Mode; Android calls it battery saver.
+String get _platform => Platform.isIOS ? "ios" : "android";
+String get powerSaveTitle => "power_save.title_$_platform".tr();
+String get powerSaveMessage => "power_save.message_$_platform".tr();
+String get powerSaveSnackbar => "power_save.snackbar_$_platform".tr();
 
 /// Watches the phone's battery saver (Android power saving, iOS Low Power Mode) and warns the pilot.
 ///
@@ -85,23 +88,23 @@ class PowerSaveWatch with WidgetsBindingObserver {
     if (context == null || !context.mounted) return;
 
     if (inFlight()) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
-        content: Text("$powerSaveTitle: flight log and alerts may suffer"),
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(powerSaveSnackbar),
         backgroundColor: Colors.red,
-        duration: Duration(seconds: 10),
+        duration: const Duration(seconds: 10),
       ));
     } else if (!_dialogOpen) {
       _dialogOpen = true;
       await showDialog(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Row(children: [
-            Icon(Icons.battery_alert, color: Colors.red),
-            SizedBox(width: 8),
-            Text(powerSaveTitle),
+          title: Row(children: [
+            const Icon(Icons.battery_alert, color: Colors.red),
+            const SizedBox(width: 8),
+            Flexible(child: Text(powerSaveTitle)),
           ]),
-          content: const Text(powerSaveMessage),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text("OK"))],
+          content: Text(powerSaveMessage),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text("btn.Ok".tr()))],
         ),
       );
       _dialogOpen = false;
