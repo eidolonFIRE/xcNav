@@ -56,6 +56,9 @@ class OpenAipService with ChangeNotifier {
   /// Reload from the database once we're this far from the last load center
   static const reloadDistance = 25000.0;
 
+  /// Check for a fresh download around the pilot at most this often. ([refresh] is called on every map frame.)
+  static const _pilotCheckInterval = Duration(seconds: 10);
+
   /// Items asked for in one core API request (by id). Keeps the URL under 3 KB.
   static const _idsPerRequest = 100;
 
@@ -68,6 +71,9 @@ class OpenAipService with ChangeNotifier {
 
   /// Wait before retrying a rate limited (429) request
   final Duration rateLimitWait;
+
+  /// Give up on a request after this long (a weak or missing connection), and try again later
+  final Duration requestTimeout;
 
   /// Wait for the map to stop moving before loading or downloading around it
   final Duration viewSettle;
@@ -97,6 +103,13 @@ class OpenAipService with ChangeNotifier {
 
   Timer? _viewTimer;
   DateTime? _lastViewFetch;
+  DateTime? _lastPilotCheck;
+
+  /// Bumped on each load, so an older one finishing late doesn't overwrite a newer one
+  int _loadGeneration = 0;
+
+  /// Saved data changed since the last load, so listeners need it even if the same items are in view
+  bool _dataChanged = false;
 
   /// A download is running
   bool _busy = false;
@@ -113,6 +126,7 @@ class OpenAipService with ChangeNotifier {
       http.Client? client,
       OpenAipStore? store,
       this.rateLimitWait = const Duration(seconds: 10),
+      this.requestTimeout = const Duration(seconds: 20),
       this.viewSettle = const Duration(seconds: 2),
       this.viewFetchInterval = const Duration(minutes: 1),
       bool Function()? airportsShown})
@@ -143,16 +157,20 @@ class OpenAipService with ChangeNotifier {
   }
 
   /// Cheap to call often. Loads from the database when the pilot has moved, and downloads from OpenAIP when there's
-  /// no fresh download near [center].
+  /// no fresh download near [center]. Never blocks the UI: database and network work run in the background.
   Future refresh(LatLng center) async {
     if (_busy) return;
+    final moved = _pilotCenter == null || latlngCalc.distance(_pilotCenter!, center) > reloadDistance;
+    final now = clock.now();
+    if (!moved && _lastPilotCheck != null && now.difference(_lastPilotCheck!).abs() < _pilotCheckInterval) return;
+    _lastPilotCheck = now;
     _busy = true;
     try {
       // Callers are often in build(), so don't notify listeners synchronously.
       await Future.microtask(() {});
-      if (_pilotCenter == null || latlngCalc.distance(_pilotCenter!, center) > reloadDistance) {
+      if (moved) {
         _pilotCenter = center;
-        _load();
+        await _load();
       }
       if (_needsDownload(center)) await _downloadAround(center);
     } catch (err, trace) {
@@ -179,7 +197,7 @@ class OpenAipService with ChangeNotifier {
     try {
       if (_viewCenter == null || latlngCalc.distance(_viewCenter!, center) > reloadDistance) {
         _viewCenter = center;
-        _load();
+        await _load();
       }
     } catch (err, trace) {
       error("OpenAIP map view load failed", errorMessage: err.toString(), errorStackTrace: trace);
@@ -219,14 +237,15 @@ class OpenAipService with ChangeNotifier {
         _retryDelay = retryInterval;
         _setNextAttempt(null);
         debugPrint("Fetched ${fetched.airspaces.length} airspaces, ${fetched.airports?.length} airports.");
-        store.putDownload(
+        await store.putDownloadAsync(
             center: center,
             radius: fetchRadius,
             downloadedAt: clock.now(),
             // Store everything, so changes to what's relevant apply to cached data too.
             airspaces: fetched.airspaces,
             airports: fetched.airports);
-        _load();
+        _dataChanged = true;
+        await _load();
       }
     } catch (err, trace) {
       error("OpenAIP refresh failed", errorMessage: err.toString(), errorStackTrace: trace);
@@ -274,7 +293,7 @@ class OpenAipService with ChangeNotifier {
       final fetched = await fetchArea(bounds, withAirports: airportsShown());
       if (fetched == null) return false;
       debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports?.length} airports.");
-      store.putDownload(
+      await store.putDownloadAsync(
           center: center,
           // Old items are only dropped inside this circle, so keep it inside what was downloaded
           radius: min(latlngCalc.distance(center, LatLng(bounds.north, center.longitude)),
@@ -282,7 +301,8 @@ class OpenAipService with ChangeNotifier {
           downloadedAt: clock.now(),
           airspaces: fetched.airspaces,
           airports: fetched.airports);
-      _load();
+      _dataChanged = true;
+      await _load();
       return true;
     } catch (err, trace) {
       error("OpenAIP area download failed", errorMessage: err.toString(), errorStackTrace: trace);
@@ -292,25 +312,26 @@ class OpenAipService with ChangeNotifier {
     }
   }
 
-  /// Pull cached items around the pilot and the map view from the database
-  void _load() {
+  /// Pull cached items around the pilot and the map view from the database (in the background). Listeners are only
+  /// told when something changed, since redrawing every airspace is costly.
+  Future _load() async {
     final centers = [_pilotCenter, _viewCenter].whereType<LatLng>();
     if (centers.isEmpty) return;
-    final airspaceById = <String, Airspace>{};
-    final airportById = <String, AirportInfo>{};
-    for (final center in centers) {
-      final bounds = LatLngBoundsSimple.around(center, loadRadius);
-      for (final e in store.airspacesIn(bounds)) {
-        if (e.isRelevant) airspaceById[e.id] = e;
-      }
-      for (final e in store.airportsIn(bounds)) {
-        if (e.isRelevant) airportById[e.id] = e;
-      }
-    }
-    airspaces = airspaceById.values.toList();
-    airports = airportById.values.toList();
+    final generation = ++_loadGeneration;
+    final items = await store.itemsInAsync([for (final c in centers) LatLngBoundsSimple.around(c, loadRadius)]);
+    // A newer load is on its way
+    if (generation != _loadGeneration) return;
+    final newAirspaces = items.airspaces.where((e) => e.isRelevant).toList();
+    final newAirports = items.airports.where((e) => e.isRelevant).toList();
+    if (!_dataChanged && _sameIds(airspaces, newAirspaces) && _sameIds(airports, newAirports)) return;
+    _dataChanged = false;
+    airspaces = newAirspaces;
+    airports = newAirports;
     notifyListeners();
   }
+
+  static bool _sameIds(List<dynamic> a, List<dynamic> b) =>
+      a.length == b.length && a.map((e) => e.id).toSet().containsAll(b.map((e) => e.id));
 
   /// Delete all cached OpenAIP data
   void clear() {
@@ -321,6 +342,9 @@ class OpenAipService with ChangeNotifier {
     _viewCenter = null;
     _viewTimer?.cancel();
     _lastViewFetch = null;
+    _lastPilotCheck = null;
+    _loadGeneration++;
+    _dataChanged = false;
     _retryDelay = retryInterval;
     _setNextAttempt(null);
     notifyListeners();
@@ -335,7 +359,7 @@ class OpenAipService with ChangeNotifier {
       {bool withAirports = true}) async {
     final client = _client ?? http.Client();
     try {
-      final fromTiles = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: client);
+      final fromTiles = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: client, timeout: requestTimeout);
       if (fromTiles == null) return null;
       if (!withAirports) return (airspaces: fromTiles.airspaces, airports: null);
       // The tiles only have an airport's main frequency, so get the airports whole. (Tower or not comes from these.)
@@ -369,13 +393,15 @@ class OpenAipService with ChangeNotifier {
           "id": chunk,
           "limit": chunk.length.toString(),
         });
-        var response = await httpClient.get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"});
+        var response = await httpClient
+            .get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"}).timeout(requestTimeout);
         for (int retry = 1;
             retry <= _rateLimitRetries && response.statusCode == 429 && response.headers["retry-after"] == null;
             retry++) {
           debugPrint("OpenAIP: rate limited ($endpoint), retry $retry");
           await Future.delayed(rateLimitWait * retry);
-          response = await httpClient.get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"});
+          response = await httpClient
+              .get(uri, headers: {"x-openaip-api-key": apiKey, "Accept": "application/json"}).timeout(requestTimeout);
         }
         if (response.statusCode != 200) {
           if (response.statusCode == 429) {

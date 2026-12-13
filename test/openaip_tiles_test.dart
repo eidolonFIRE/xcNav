@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xcnav/models/airspace.dart';
@@ -246,6 +248,47 @@ void main() {
       expect(openAip.coreRequests.length, 1);
       expect(await download, isTrue);
       expect(openAip.coreRequests.length, 2);
+    });
+
+    test("a request that never answers times out, and is tried again later", () async {
+      final store = MemoryOpenAipStore();
+      final service = OpenAipService(
+          apiKey: "test-key",
+          client: MockClient((_) => Completer<http.Response>().future),
+          store: store,
+          requestTimeout: const Duration(milliseconds: 50));
+      await service.refresh(const LatLng(37.5, -121.5));
+      expect(store.areaCount, 0);
+      // Backing off, so the next refresh doesn't wait on the network
+      final started = DateTime.now();
+      await service.refresh(const LatLng(38.5, -121.5));
+      expect(DateTime.now().difference(started), lessThan(const Duration(milliseconds: 50)));
+    });
+
+    test("loads don't tell listeners unless something changed", () async {
+      final store = MemoryOpenAipStore();
+      final service = OpenAipService(apiKey: "unset", store: store, viewSettle: Duration.zero);
+      int notified = 0;
+      service.addListener(() => notified++);
+      await service.refresh(const LatLng(10, 10));
+      // Nothing near, and nothing was loaded before
+      expect(notified, 0);
+      store.putDownload(
+          center: const LatLng(37.5, -121.5),
+          radius: 150000,
+          downloadedAt: DateTime(2026, 1, 1),
+          airspaces: [Airspace.fromOpenAip(openAipItem())!],
+          airports: []);
+      service.showView(const LatLng(37.5, -121.5), 9);
+      for (int i = 0; i < 50 && service.airspaces.isEmpty; i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
+      expect(service.airspaces.length, 1);
+      expect(notified, 1);
+      // Same items from a bit further along
+      service.showView(const LatLng(37.8, -121.5), 9);
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(notified, 1);
     });
 
     test("nothing saved when a tile fails", () async {

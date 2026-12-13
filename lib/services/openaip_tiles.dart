@@ -591,9 +591,10 @@ AirportInfo? _airportOf(String id, Map<String, Object?> tags, LatLng latlng) {
 // Download
 // --------------------------------------------------------------------------------------------
 
-/// Download the tiles covering [bounds] and read them. Null if any tile fails, so a partial area is never saved.
+/// Download the tiles covering [bounds] and read them. Null if any tile fails (or takes longer than [timeout]), so a
+/// partial area is never saved.
 Future<({List<Airspace> airspaces, List<AirportInfo> airports})?> fetchOpenAipTiles(LatLngBoundsSimple bounds,
-    {required String apiKey, http.Client? client}) async {
+    {required String apiKey, http.Client? client, Duration timeout = const Duration(seconds: 20)}) async {
   final httpClient = client ?? http.Client();
   try {
     final coords = openAipTilesFor(bounds);
@@ -602,8 +603,9 @@ Future<({List<Airspace> airspaces, List<AirportInfo> airports})?> fetchOpenAipTi
       final batch = coords.skip(i).take(_parallelTiles);
       final results = await Future.wait(batch.map((c) async {
         final (x, y) = c;
-        final response = await httpClient.get(Uri.parse("$_tileUrl/$openAipTileZoom/$x/$y.pbf"),
-            headers: {"x-openaip-api-key": apiKey});
+        final response = await httpClient
+            .get(Uri.parse("$_tileUrl/$openAipTileZoom/$x/$y.pbf"), headers: {"x-openaip-api-key": apiKey})
+            .timeout(timeout);
         if (response.statusCode == 204 || response.statusCode == 404) {
           return (x: x, y: y, z: openAipTileZoom, data: Uint8List(0));
         }

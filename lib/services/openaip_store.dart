@@ -6,6 +6,32 @@ import 'package:xcnav/models/openaip_records.dart';
 import 'package:xcnav/objectbox.g.dart';
 import 'package:xcnav/util.dart';
 
+typedef OpenAipItems = ({List<Airspace> airspaces, List<AirportInfo> airports});
+
+typedef _Download = ({
+  LatLng center,
+  double radius,
+  DateTime downloadedAt,
+  List<Airspace> airspaces,
+  List<AirportInfo>? airports
+});
+
+/// Items in any of [areas], each once
+OpenAipItems _itemsInAreas(List<LatLngBoundsSimple> areas, List<Airspace> Function(LatLngBoundsSimple) airspacesIn,
+    List<AirportInfo> Function(LatLngBoundsSimple) airportsIn) {
+  final airspaceById = <String, Airspace>{};
+  final airportById = <String, AirportInfo>{};
+  for (final area in areas) {
+    for (final e in airspacesIn(area)) {
+      airspaceById[e.id] = e;
+    }
+    for (final e in airportsIn(area)) {
+      airportById[e.id] = e;
+    }
+  }
+  return (airspaces: airspaceById.values.toList(), airports: airportById.values.toList());
+}
+
 /// Persistent cache of OpenAIP data. It grows as new areas are downloaded.
 abstract class OpenAipStore {
   /// Most recent download covering [center] (within [maxDistance] of its center) that is newer than [since]. With
@@ -20,6 +46,17 @@ abstract class OpenAipStore {
       required DateTime downloadedAt,
       required List<Airspace> airspaces,
       required List<AirportInfo>? airports});
+
+  /// [putDownload] off the UI thread (where the store can)
+  Future<void> putDownloadAsync(
+      {required LatLng center,
+      required double radius,
+      required DateTime downloadedAt,
+      required List<Airspace> airspaces,
+      required List<AirportInfo>? airports});
+
+  /// Airspaces and airports in any of [areas], each once. Off the UI thread (where the store can).
+  Future<OpenAipItems> itemsInAsync(List<LatLngBoundsSimple> areas);
 
   List<Airspace> airspacesIn(LatLngBoundsSimple bounds);
 
@@ -76,11 +113,38 @@ class ObjectBoxOpenAipStore implements OpenAipStore {
 
   @override
   void putDownload(
-      {required LatLng center,
-      required double radius,
-      required DateTime downloadedAt,
-      required List<Airspace> airspaces,
-      required List<AirportInfo>? airports}) {
+          {required LatLng center,
+          required double radius,
+          required DateTime downloadedAt,
+          required List<Airspace> airspaces,
+          required List<AirportInfo>? airports}) =>
+      _putDownload(store,
+          (center: center, radius: radius, downloadedAt: downloadedAt, airspaces: airspaces, airports: airports));
+
+  @override
+  Future<void> putDownloadAsync(
+          {required LatLng center,
+          required double radius,
+          required DateTime downloadedAt,
+          required List<Airspace> airspaces,
+          required List<AirportInfo>? airports}) =>
+      store.runAsync(_putDownload,
+          (center: center, radius: radius, downloadedAt: downloadedAt, airspaces: airspaces, airports: airports));
+
+  @override
+  Future<OpenAipItems> itemsInAsync(List<LatLngBoundsSimple> areas) => store.runAsync(_itemsIn, areas);
+
+  static OpenAipItems _itemsIn(Store store, List<LatLngBoundsSimple> areas) {
+    final self = ObjectBoxOpenAipStore(store);
+    return _itemsInAreas(areas, self.airspacesIn, self.airportsIn);
+  }
+
+  /// Also the entry point in a worker isolate, with its own [Store]
+  static void _putDownload(Store store, _Download d) => ObjectBoxOpenAipStore(store)._write(d);
+
+  void _write(_Download d) {
+    final (center, radius, downloadedAt, airspaces, airports) =
+        (d.center, d.radius, d.downloadedAt, d.airspaces, d.airports);
     final time = downloadedAt.millisecondsSinceEpoch;
     final area = LatLngBoundsSimple.around(center, radius);
     store.runInTransaction(TxMode.write, () {
@@ -220,6 +284,20 @@ class MemoryOpenAipStore implements OpenAipStore {
     _areas.add(OpenAipAreaRecord(
         lat: center.latitude, lng: center.longitude, radius: radius, downloadedAt: time, noAirports: airports == null));
   }
+
+  @override
+  Future<void> putDownloadAsync(
+      {required LatLng center,
+      required double radius,
+      required DateTime downloadedAt,
+      required List<Airspace> airspaces,
+      required List<AirportInfo>? airports}) async {
+    putDownload(center: center, radius: radius, downloadedAt: downloadedAt, airspaces: airspaces, airports: airports);
+  }
+
+  @override
+  Future<OpenAipItems> itemsInAsync(List<LatLngBoundsSimple> areas) async =>
+      _itemsInAreas(areas, airspacesIn, airportsIn);
 
   @override
   List<Airspace> airspacesIn(LatLngBoundsSimple bounds) =>

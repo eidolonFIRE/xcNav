@@ -175,6 +175,28 @@ void storeTests(String name, Future<OpenAipStore> Function() makeStore) {
       expect(store.areaCount, 1);
     });
 
+    test("async write and read (off the UI thread)", () async {
+      await store.putDownloadAsync(
+          center: bayArea,
+          radius: 150000,
+          downloadedAt: t0,
+          airspaces: [square("bay", bayArea), square("reno", reno)],
+          airports: [airport("bay", bayArea), airport("reno", reno)]);
+      expect(store.airspaceCount, 2);
+      expect(store.areaNear(bayArea, 1000, t0), isNotNull);
+
+      final items = await store
+          .itemsInAsync([LatLngBoundsSimple.around(bayArea, 50000), LatLngBoundsSimple.around(bayArea, 60000)]);
+      expect(items.airspaces.single.id, "bay");
+      expect(items.airspaces.single.points.length, 4);
+      expect(items.airports.single.frequencies.single.name, "CTAF");
+
+      final both =
+          await store.itemsInAsync([LatLngBoundsSimple.around(bayArea, 50000), LatLngBoundsSimple.around(reno, 50000)]);
+      expect(both.airspaces.map((e) => e.id).toSet(), {"bay", "reno"});
+      expect(both.airports.length, 2);
+    });
+
     test("clear", () {
       store.putDownload(
           center: bayArea,
