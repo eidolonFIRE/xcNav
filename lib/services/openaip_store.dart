@@ -8,17 +8,18 @@ import 'package:xcnav/util.dart';
 
 /// Persistent cache of OpenAIP data. It grows as new areas are downloaded.
 abstract class OpenAipStore {
-  /// Most recent download covering [center] (within [maxDistance] of its center) that is newer than [since].
-  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since);
+  /// Most recent download covering [center] (within [maxDistance] of its center) that is newer than [since]. With
+  /// [withAirports], only one that has airports.
+  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since, {bool withAirports = false});
 
   /// Save one download. Items in the area that are older than this download, but weren't in it, have been removed
-  /// from OpenAIP, so they're deleted.
+  /// from OpenAIP, so they're deleted. [airports] is null when they weren't downloaded: cached ones are kept.
   void putDownload(
       {required LatLng center,
       required double radius,
       required DateTime downloadedAt,
       required List<Airspace> airspaces,
-      required List<AirportInfo> airports});
+      required List<AirportInfo>? airports});
 
   List<Airspace> airspacesIn(LatLngBoundsSimple bounds);
 
@@ -42,8 +43,8 @@ bool _boundsInCircle(LatLngBoundsSimple bounds, LatLng center, double radius) =>
     ].every((p) => latlngCalc.distance(center, p) <= radius);
 
 /// Whether an older area is completely covered by a newer one, so its record isn't needed anymore.
-bool _areaCovered(OpenAipAreaRecord old, LatLng center, double radius) =>
-    latlngCalc.distance(old.center, center) + old.radius <= radius;
+bool _areaCovered(OpenAipAreaRecord old, LatLng center, double radius, {required bool withAirports}) =>
+    (withAirports || old.noAirports) && latlngCalc.distance(old.center, center) + old.radius <= radius;
 
 class ObjectBoxOpenAipStore implements OpenAipStore {
   final Store store;
@@ -58,13 +59,16 @@ class ObjectBoxOpenAipStore implements OpenAipStore {
       ObjectBoxOpenAipStore(await openStore(directory: directory));
 
   @override
-  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since) {
+  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since, {bool withAirports = false}) {
     final query = _areas
         .query(OpenAipAreaRecord_.downloadedAt.greaterOrEqual(since.millisecondsSinceEpoch))
         .order(OpenAipAreaRecord_.downloadedAt, flags: Order.descending)
         .build();
     try {
-      return query.find().where((e) => latlngCalc.distance(e.center, center) < maxDistance).firstOrNull;
+      return query
+          .find()
+          .where((e) => (!withAirports || !e.noAirports) && latlngCalc.distance(e.center, center) < maxDistance)
+          .firstOrNull;
     } finally {
       query.close();
     }
@@ -76,12 +80,11 @@ class ObjectBoxOpenAipStore implements OpenAipStore {
       required double radius,
       required DateTime downloadedAt,
       required List<Airspace> airspaces,
-      required List<AirportInfo> airports}) {
+      required List<AirportInfo>? airports}) {
     final time = downloadedAt.millisecondsSinceEpoch;
     final area = LatLngBoundsSimple.around(center, radius);
     store.runInTransaction(TxMode.write, () {
       _airspaces.putMany(airspaces.map((e) => AirspaceRecord.from(e, downloadedAt)).toList());
-      _airports.putMany(airports.map((e) => AirportRecord.from(e, downloadedAt)).toList());
 
       // --- Remove what OpenAIP doesn't have anymore
       final staleAirspaces = _airspaces
@@ -99,22 +102,34 @@ class ObjectBoxOpenAipStore implements OpenAipStore {
           .toList());
       staleAirspaces.close();
 
-      final staleAirports = _airports
-          .query(AirportRecord_.downloadedAt
-              .lessThan(time)
-              .and(AirportRecord_.lat.between(area.south, area.north))
-              .and(AirportRecord_.lng.between(area.west, area.east)))
-          .build();
-      _airports.removeMany(staleAirports
-          .find()
-          .where((e) => latlngCalc.distance(LatLng(e.lat, e.lng), center) <= radius)
-          .map((e) => e.id)
-          .toList());
-      staleAirports.close();
+      if (airports != null) {
+        _airports.putMany(airports.map((e) => AirportRecord.from(e, downloadedAt)).toList());
+        final staleAirports = _airports
+            .query(AirportRecord_.downloadedAt
+                .lessThan(time)
+                .and(AirportRecord_.lat.between(area.south, area.north))
+                .and(AirportRecord_.lng.between(area.west, area.east)))
+            .build();
+        _airports.removeMany(staleAirports
+            .find()
+            .where((e) => latlngCalc.distance(LatLng(e.lat, e.lng), center) <= radius)
+            .map((e) => e.id)
+            .toList());
+        staleAirports.close();
+      }
 
       // --- Record the area
-      _areas.removeMany(_areas.getAll().where((e) => _areaCovered(e, center, radius)).map((e) => e.id).toList());
-      _areas.put(OpenAipAreaRecord(lat: center.latitude, lng: center.longitude, radius: radius, downloadedAt: time));
+      _areas.removeMany(_areas
+          .getAll()
+          .where((e) => _areaCovered(e, center, radius, withAirports: airports != null))
+          .map((e) => e.id)
+          .toList());
+      _areas.put(OpenAipAreaRecord(
+          lat: center.latitude,
+          lng: center.longitude,
+          radius: radius,
+          downloadedAt: time,
+          noAirports: airports == null));
     });
   }
 
@@ -175,11 +190,13 @@ class MemoryOpenAipStore implements OpenAipStore {
   final Map<String, ({AirportInfo airport, int downloadedAt})> _airports = {};
 
   @override
-  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since) => (_areas.toList()
-        ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt)))
-      .where(
-          (e) => e.downloadedAt >= since.millisecondsSinceEpoch && latlngCalc.distance(e.center, center) < maxDistance)
-      .firstOrNull;
+  OpenAipAreaRecord? areaNear(LatLng center, double maxDistance, DateTime since, {bool withAirports = false}) =>
+      (_areas.toList()..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt)))
+          .where((e) =>
+              (!withAirports || !e.noAirports) &&
+              e.downloadedAt >= since.millisecondsSinceEpoch &&
+              latlngCalc.distance(e.center, center) < maxDistance)
+          .firstOrNull;
 
   @override
   void putDownload(
@@ -187,18 +204,21 @@ class MemoryOpenAipStore implements OpenAipStore {
       required double radius,
       required DateTime downloadedAt,
       required List<Airspace> airspaces,
-      required List<AirportInfo> airports}) {
+      required List<AirportInfo>? airports}) {
     final time = downloadedAt.millisecondsSinceEpoch;
     _airspaces.removeWhere((_, e) => e.downloadedAt < time && _boundsInCircle(e.airspace.bounds, center, radius));
-    _airports.removeWhere((_, e) => e.downloadedAt < time && latlngCalc.distance(e.airport.latlng, center) <= radius);
     for (final each in airspaces) {
       _airspaces[each.id] = (airspace: each, downloadedAt: time);
     }
-    for (final each in airports) {
-      _airports[each.id] = (airport: each, downloadedAt: time);
+    if (airports != null) {
+      _airports.removeWhere((_, e) => e.downloadedAt < time && latlngCalc.distance(e.airport.latlng, center) <= radius);
+      for (final each in airports) {
+        _airports[each.id] = (airport: each, downloadedAt: time);
+      }
     }
-    _areas.removeWhere((e) => _areaCovered(e, center, radius));
-    _areas.add(OpenAipAreaRecord(lat: center.latitude, lng: center.longitude, radius: radius, downloadedAt: time));
+    _areas.removeWhere((e) => _areaCovered(e, center, radius, withAirports: airports != null));
+    _areas.add(OpenAipAreaRecord(
+        lat: center.latitude, lng: center.longitude, radius: radius, downloadedAt: time, noAirports: airports == null));
   }
 
   @override

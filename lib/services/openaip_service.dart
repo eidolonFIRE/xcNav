@@ -15,6 +15,7 @@ import 'package:xcnav/models/airspace.dart';
 import 'package:xcnav/secrets.dart';
 import 'package:xcnav/services/openaip_store.dart';
 import 'package:xcnav/services/openaip_tiles.dart';
+import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/util.dart';
 
 /// Loads airspace and airports around the pilot and the map view from OpenAIP.
@@ -74,6 +75,9 @@ class OpenAipService with ChangeNotifier {
   /// At most one download for the map view this often, so scrolling around doesn't get us blocked by OpenAIP
   final Duration viewFetchInterval;
 
+  /// Airports are shown on the map. When they're hidden, only airspace is downloaded.
+  final bool Function() airportsShown;
+
   OpenAipStore? _store;
 
   /// Defaults to an in-memory store until [init] opens the database.
@@ -110,10 +114,12 @@ class OpenAipService with ChangeNotifier {
       OpenAipStore? store,
       this.rateLimitWait = const Duration(seconds: 10),
       this.viewSettle = const Duration(seconds: 2),
-      this.viewFetchInterval = const Duration(minutes: 1)})
+      this.viewFetchInterval = const Duration(minutes: 1),
+      bool Function()? airportsShown})
       : apiKey = apiKey ?? aipClientToken,
         _client = client,
-        _store = store;
+        _store = store,
+        airportsShown = airportsShown ?? (() => true);
 
   bool get _hasKey => apiKey.isNotEmpty && apiKey != "unset";
 
@@ -197,22 +203,22 @@ class OpenAipService with ChangeNotifier {
     }
   }
 
-  /// There's a key, no fresh download near [center], and we're not backing off
+  /// There's a key, no fresh download near [center] (with airports, if they're shown), and we're not backing off
   bool _needsDownload(LatLng center) =>
       _hasKey &&
-      store.areaNear(center, refetchDistance, clock.now().subtract(maxAge)) == null &&
+      store.areaNear(center, refetchDistance, clock.now().subtract(maxAge), withAirports: airportsShown()) == null &&
       (_nextAttempt == null || !clock.now().isBefore(_nextAttempt!));
 
   /// Download [fetchRadius] around [center] and save it. The caller holds [_busy].
   Future _downloadAround(LatLng center) async {
     try {
-      final fetched = await fetchArea(LatLngBoundsSimple.around(center, fetchRadius));
+      final fetched = await fetchArea(LatLngBoundsSimple.around(center, fetchRadius), withAirports: airportsShown());
       if (fetched == null) {
         _backOff();
       } else {
         _retryDelay = retryInterval;
         _setNextAttempt(null);
-        debugPrint("Fetched ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
+        debugPrint("Fetched ${fetched.airspaces.length} airspaces, ${fetched.airports?.length} airports.");
         store.putDownload(
             center: center,
             radius: fetchRadius,
@@ -265,9 +271,9 @@ class OpenAipService with ChangeNotifier {
       final around = LatLngBoundsSimple.around(center, fetchRadius);
       final bounds = LatLngBoundsSimple(max(area.north, around.north), min(area.south, around.south),
           max(area.east, around.east), min(area.west, around.west));
-      final fetched = await fetchArea(bounds);
+      final fetched = await fetchArea(bounds, withAirports: airportsShown());
       if (fetched == null) return false;
-      debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports.length} airports.");
+      debugPrint("Offline airspace: ${fetched.airspaces.length} airspaces, ${fetched.airports?.length} airports.");
       store.putDownload(
           center: center,
           // Old items are only dropped inside this circle, so keep it inside what was downloaded
@@ -323,12 +329,15 @@ class OpenAipService with ChangeNotifier {
   /// Airspaces containing [point]
   List<Airspace> airspacesAt(LatLng point) => airspaces.where((e) => e.containsPoint(point)).toList();
 
-  /// Airspace and airports in [bounds]. Returns null on failure.
-  Future<({List<Airspace> airspaces, List<AirportInfo> airports})?> fetchArea(LatLngBoundsSimple bounds) async {
+  /// Airspace and airports in [bounds]. Without [withAirports], airports is null (and the core API isn't used).
+  /// Returns null on failure.
+  Future<({List<Airspace> airspaces, List<AirportInfo>? airports})?> fetchArea(LatLngBoundsSimple bounds,
+      {bool withAirports = true}) async {
     final client = _client ?? http.Client();
     try {
       final fromTiles = await fetchOpenAipTiles(bounds, apiKey: apiKey, client: client);
       if (fromTiles == null) return null;
+      if (!withAirports) return (airspaces: fromTiles.airspaces, airports: null);
       // The tiles only have an airport's main frequency, so get the airports whole. (Tower or not comes from these.)
       final fetchedAirports = await fetchAirports(fromTiles.airports.map((e) => e.id), client: client);
       if (fetchedAirports == null) return null;
@@ -399,4 +408,4 @@ List<T> _parseItems<T extends Object>(({String body, T? Function(Map<String, dyn
   return items.whereType<Map<String, dynamic>>().map(args.parse).nonNulls.toList();
 }
 
-final openAipService = OpenAipService();
+final openAipService = OpenAipService(airportsShown: () => settingsMgr.showAirports.value);

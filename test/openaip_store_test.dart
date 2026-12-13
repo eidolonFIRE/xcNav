@@ -150,6 +150,31 @@ void storeTests(String name, Future<OpenAipStore> Function() makeStore) {
       expect(store.areaCount, 1);
     });
 
+    test("an airspace-only download keeps cached airports, and doesn't count for airports", () {
+      store.putDownload(
+          center: bayArea,
+          radius: 150000,
+          downloadedAt: t0,
+          airspaces: [square("old", bayArea)],
+          airports: [airport("bay", bayArea)]);
+      final t1 = t0.add(const Duration(days: 1));
+      store.putDownload(
+          center: bayArea, radius: 200000, downloadedAt: t1, airspaces: [square("new", bayArea)], airports: null);
+
+      expect(store.airspacesIn(everywhere).map((e) => e.id).toSet(), {"new"});
+      expect(store.airportsIn(everywhere).single.id, "bay");
+      expect(store.areaNear(bayArea, 1000, t1)!.noAirports, isTrue);
+      // The older download with airports is kept for when they're shown
+      expect(store.areaNear(bayArea, 1000, t0, withAirports: true)!.downloadedAt, t0.millisecondsSinceEpoch);
+      expect(store.areaNear(bayArea, 1000, t1, withAirports: true), isNull);
+      expect(store.areaCount, 2);
+
+      // A download with airports replaces both
+      store.putDownload(
+          center: bayArea, radius: 250000, downloadedAt: t1, airspaces: [], airports: [airport("bay", bayArea)]);
+      expect(store.areaCount, 1);
+    });
+
     test("clear", () {
       store.putDownload(
           center: bayArea,
@@ -277,7 +302,8 @@ void main() {
       // Back in the bay area: no download, data comes from the store.
       await withClock(Clock.fixed(t0.add(const Duration(days: 29))), () => service.refresh(bayArea));
       expect(requests(), 2);
-      expect(service.airspaces.single.points.map((e) => e.latitude).reduce(min), closeTo(bayArea.latitude - 0.1, 0.001));
+      expect(
+          service.airspaces.single.points.map((e) => e.latitude).reduce(min), closeTo(bayArea.latitude - 0.1, 0.001));
 
       // Stale after 30 days
       await withClock(Clock.fixed(t0.add(const Duration(days: 31))), () => service.refresh(bayArea));
@@ -336,6 +362,35 @@ void main() {
       expect(limited(), 1);
       await withClock(Clock.fixed(t0.add(const Duration(minutes: 61))), () => service.refresh(bayArea));
       expect(limited(), 2);
+    });
+
+    test("only airspace while airports are hidden, then airports once shown", () async {
+      bool shown = false;
+      final store = MemoryOpenAipStore();
+      final service = OpenAipService(apiKey: "test-key", client: client, store: store, airportsShown: () => shown);
+      await withClock(Clock.fixed(DateTime(2026, 1, 1)), () => service.refresh(bayArea));
+      expect(requests(), 0);
+      expect(openAip.tileRequests, isNotEmpty);
+      expect(service.airspaces.single.id, "as_bay");
+      expect(store.airportCount, 0);
+      // Still fresh, while hidden
+      await withClock(Clock.fixed(DateTime(2026, 1, 2)), () => service.refresh(bayArea));
+      expect(store.areaCount, 1);
+
+      shown = true;
+      await withClock(Clock.fixed(DateTime(2026, 1, 3)), () => service.refresh(bayArea));
+      expect(requests(), 1);
+      expect(service.airports.single.id, "ap_bay");
+      expect(store.areaCount, 1);
+    });
+
+    test("offline area download skips airports while they're hidden", () async {
+      final service =
+          OpenAipService(apiKey: "test-key", client: client, store: MemoryOpenAipStore(), airportsShown: () => false);
+      expect(await service.downloadArea(LatLngBoundsSimple.around(bayArea, 1000)), isTrue);
+      expect(requests(), 0);
+      expect(service.store.airspaceCount, 1);
+      expect(service.store.airportCount, 0);
     });
 
     test("clear", () async {
