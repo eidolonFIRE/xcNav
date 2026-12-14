@@ -18,10 +18,6 @@ class ElevationReplay extends StatelessWidget {
   final bool showVario;
   final TransformationController transformController;
 
-  /// Show the best climb bands, and their key. [onHideBestClimbs] is called when the key is tapped.
-  final bool showBestClimbs;
-  final VoidCallback? onHideBestClimbs;
-
   const ElevationReplay({
     super.key,
     required this.showVario,
@@ -29,8 +25,6 @@ class ElevationReplay extends StatelessWidget {
     this.onSelectedGForce,
     this.onSelectedTime,
     required this.transformController,
-    this.showBestClimbs = false,
-    this.onHideBestClimbs,
   });
 
   @override
@@ -54,19 +48,17 @@ class ElevationReplay extends StatelessWidget {
                         LineChartData(
                             gridData: FlGridData(verticalInterval: verticalLineInterval(logView.timeRange.duration)),
                             clipData: FlClipData.horizontal(),
-                            // Best climbs in warm colors, once one is picked
-                            rangeAnnotations: RangeAnnotations(verticalRangeAnnotations: [
-                              if (showBestClimbs) ...bestClimbBands(logView.log),
-                            ]),
+                            // Best climbs in warm colors, only those in view
+                            rangeAnnotations: RangeAnnotations(
+                                verticalRangeAnnotations: bestClimbBands(logView.log, view: logView.timeRange)),
                             // Ends within 4 px at this zoom share one line
                             extraLinesData: ExtraLinesData(
-                                verticalLines: showBestClimbs
-                                    ? bestClimbEdges(logView.log,
-                                        mergeMs: (4 *
-                                                logView.timeRange.duration.inMilliseconds /
-                                                max(1.0, MediaQuery.of(context).size.width - 18))
-                                            .round())
-                                    : []),
+                                verticalLines: bestClimbEdges(logView.log,
+                                    view: logView.timeRange,
+                                    mergeMs: (4 *
+                                            logView.timeRange.duration.inMilliseconds /
+                                            max(1.0, MediaQuery.of(context).size.width - 18))
+                                        .round())),
                             maxY: logView.samples.map((e) => unitConverters[UnitType.distFine]!(e.alt)).max + 100,
                             minY: unitConverters[UnitType.distFine]!(min(logView.log.samples.map((e) => e.alt).min - 10,
                                 logView.log.samples.map((e) => e.ground).nonNulls.min - 10)),
@@ -134,13 +126,6 @@ class ElevationReplay extends StatelessWidget {
                                 rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                 bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false))))),
 
-                    // Key for the best climb bands, under the title
-                    if (showBestClimbs)
-                      Align(
-                          alignment: Alignment.topLeft,
-                          child: Padding(
-                              padding: const EdgeInsets.only(top: 22, left: 44),
-                              child: BestClimbLegend(log: logView.log, onClose: onHideBestClimbs))),
                     /// --- Stats
                     Align(
                         alignment: Alignment.topRight,
