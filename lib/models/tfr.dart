@@ -127,6 +127,49 @@ class TFR {
     }
   }
 
+  /// One area of a TFR from the faa-tfr-geojson `tfr.json` feed.
+  ///
+  /// [tfr] is one entry of the feed's `tfrs` list and [area] one entry of its `areas` list.
+  /// Polygons are GeoJSON (`[lng, lat]`, outer ring first); only outer rings are kept.
+  TFR.fromFeed(Map<String, dynamic> tfr, Map<String, dynamic> area) {
+    shapes = [];
+    for (final polygon in (area["polygons"] as List<dynamic>? ?? [])) {
+      final rings = polygon as List<dynamic>;
+      if (rings.isEmpty) continue;
+      final ring = (rings.first as List<dynamic>)
+          .map((p) => LatLng((p[1] as num).toDouble(), (p[0] as num).toDouble()))
+          .toList();
+      if (ring.length >= 3) shapes.add(ring);
+    }
+
+    purpose = tfr["type"] as String?;
+
+    String alt(num? ft, String? ref) {
+      if (ft == null) return "?";
+      if (ft == 0 && ref == "AGL") return "SFC";
+      return "$ft ft ${ref ?? ""}".trim();
+    }
+
+    final start = DateTime.tryParse(area["effective_utc"] as String? ?? "")?.toLocal();
+    final end = DateTime.tryParse(area["expires_utc"] as String? ?? "")?.toLocal();
+
+    notamText = [
+      "${tfr["facility"] ?? "FDC"} ${tfr["notam_id"]}  ${tfr["type"] ?? ""}".trim(),
+      if (tfr["name"] != null && tfr["name"] != tfr["notam_id"]) tfr["name"],
+      if (tfr["description"] != null) (tfr["description"] as String).trim(),
+      "${area["area"] ?? "Area"}: ${alt(area["floor_ft"], area["floor_ref"])} to ${alt(area["ceiling_ft"], area["ceiling_ref"])}",
+      "Effective: ${area["effective_utc"] ?? "immediately"}",
+      "Expires: ${area["expires_utc"] ?? "until further notice"}",
+      if (tfr["far_part"] != null) "14 CFR ${tfr["far_part"]}",
+      if (tfr["faa_url"] != null) tfr["faa_url"],
+    ].join("\n");
+
+    activeTime = DateTimeRange(
+        // Same fallbacks as fromXML: no start = in effect now, no end = permanent.
+        start: start ?? DateTime.now().subtract(const Duration(days: 1)),
+        end: end ?? DateTime.now().add(const Duration(days: 365)));
+  }
+
   TFR.fromXML(XmlDocument document) {
     // --- Reference NOTAM
     notamText =
