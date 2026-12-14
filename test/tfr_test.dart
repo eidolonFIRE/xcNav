@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:xml/xml.dart';
 
 import 'package:xcnav/models/tfr.dart';
+import 'package:xcnav/tfr_service.dart';
 
 const samples = [
   // https://tfr.faa.gov/save_pages/detail_3_3397.xml
@@ -3498,6 +3499,10 @@ const samples = [
 </XNOTAM-Update>"""
 ];
 
+/// Trimmed from https://github.com/Mattbusel/faa-tfr-geojson/releases/latest/download/tfr.json (2026-12-14):
+/// a text-only TFR (no area), the DC FRZ/SFRA (two areas) and an Idaho Falls security TFR.
+const feedSample = r'''{"generated_utc":"2026-12-14T16:30:49Z","count":3,"tfrs":[{"notam_id":"0/0367","type":"SECURITY","facility":"FDC","state":"USA","description":"  USA, Wednesday, January 15, 2020 UTC","created":"01/02/2020","faa_url":"https://tfr.faa.gov/tfr3/?page=detail_0_0367","name":"0/0367","city":null,"state_name":"UNITED STATES","time_zone":"UTC","issued_utc":"2020-01-02T23:07:00Z","far_part":"99.7","text":"","detail_ok":true,"areas":[{"area":"Area 1","floor_ft":0,"floor_ref":"AGL","ceiling_ft":0,"ceiling_ref":"AGL","effective_utc":"2020-01-15T00:01:00Z","expires_utc":null,"polygons":[]}]},{"notam_id":"4/9383","type":"SECURITY","facility":"ZDC","state":"USA","description":"WASHINGTON, DC., USA","created":"09/03/2024","faa_url":"https://tfr.faa.gov/tfr3/?page=detail_4_9383","name":"4/9383","city":"WASHINGTON, DC.","state_name":"WASHINGTON, D.C.","time_zone":"UTC","issued_utc":"2024-09-03T21:12:00Z","far_part":"99.7","text":"","detail_ok":true,"areas":[{"area":"Area","floor_ft":0,"floor_ref":"AGL","ceiling_ft":17999,"ceiling_ref":"MSL","effective_utc":null,"expires_utc":null,"polygons":[[[[-77.03638889,39.35990574],[-76.71437417,39.29241659],[-76.48009073,39.10835798],[-76.39628899,38.85769041],[-76.48397633,38.60788903],[-76.7182601,38.42556295],[-77.03638889,38.35894014],[-77.35451768,38.42556295],[-77.58880145,38.60788903],[-77.67648879,38.85769041],[-77.59268705,39.10835798],[-77.35840361,39.29241659],[-77.03638889,39.35990574]]]]},{"area":"Area B","floor_ft":0,"floor_ref":"AGL","ceiling_ft":17999,"ceiling_ref":"MSL","effective_utc":null,"expires_utc":null,"polygons":[[[[-76.78666176,38.95383304],[-77.10841878,39.10328335],[-77.25506707,39.04236877],[-77.30940075,38.82141935],[-77.24842298,38.71980944],[-77.13093354,38.65559002],[-76.9883073,38.64585763],[-76.8584599,38.69319966],[-76.77598648,38.78502123],[-76.76308853,38.89683046],[-76.78317861,38.92694089],[-76.79386155,38.94138693],[-76.78666176,38.95383304]]]]}]},{"notam_id":"6/2436","type":"SECURITY","facility":"ZLC","state":"ID","description":"Idaho Falls, ID, Monday, December 14, 2026 through Friday, December 18, 2026 Local","created":"12/10/2026","faa_url":"https://tfr.faa.gov/tfr3/?page=detail_6_2436","name":"261214-18 Idaho National Laboratory","city":"Idaho Falls","state_name":"IDAHO","time_zone":"MST","issued_utc":"2026-12-10T18:28:53Z","far_part":"99.7","text":"","detail_ok":true,"areas":[{"area":"Area A","floor_ft":0,"floor_ref":"AGL","ceiling_ft":8000,"ceiling_ref":"MSL","effective_utc":"2026-12-14T14:00:00Z","expires_utc":"2026-12-19T02:00:00Z","polygons":[[[[-112.75,43.91666667],[-112.65,43.91666667],[-112.83333333,43.55],[-112.93333333,43.58333333],[-112.75,43.91666667]]]]}]}]}''';
+
 void main() {
   test("parse from XML", () {
     for (final each in samples) {
@@ -3554,5 +3559,33 @@ void main() {
     expect(poly.first.first, const LatLng(40, -105));
 
     expect(parseShapesFromText("NOTHING USEFUL HERE").isEmpty, true);
+  });
+
+  test("parse the tfr.json feed", () {
+    // Idaho National Laboratory: one area, SFC to 8000 MSL, 14:00Z Dec 14 to 02:00Z Dec 19 2026
+    final idaho = parseTfrFeed(feedSample, const LatLng(43.49, -112.03));
+    expect(idaho.length, 1);
+    final inl = idaho.first;
+    expect(inl.purpose, "SECURITY");
+    expect(inl.notamText.contains("6/2436"), true);
+    expect(inl.notamText.contains("SFC to 8000 ft MSL"), true);
+    expect(inl.activeTime.start.toUtc(), DateTime.utc(2026, 12, 14, 14));
+    expect(inl.activeTime.end.toUtc(), DateTime.utc(2026, 12, 19, 2));
+
+    // DC: both areas, and the text-only TFR (no shape) is left out
+    final dc = parseTfrFeed(feedSample, const LatLng(38.85, -77.04));
+    expect(dc.length, 2);
+    expect(dc.every((e) => e.notamText.contains("4/9383")), true);
+    expect(dc.any((e) => e.containsPoint(const LatLng(38.8512, -77.0402))), true);
+    expect(dc.any((e) => e.containsPoint(const LatLng(39.9, -77.0))), false);
+    // No start or end time: in effect now, until further notice
+    expect(dc.first.isActive(Duration.zero), true);
+
+    // Far from everything
+    expect(parseTfrFeed(feedSample, const LatLng(25.76, -80.19)).isEmpty, true);
+
+    // JSON cache round trip
+    final json = inl.toJson();
+    expect(jsonEncode(TFR.fromJson(json).toJson()), jsonEncode(json));
   });
 }
