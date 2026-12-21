@@ -21,8 +21,43 @@ void main() {
       expect(baroAlt(anchor, pressure), closeTo(100, 0.01));
     });
 
-    test("forgets fixes older than the window", () {
-      final anchor = BaroAnchor(groundWindow: const Duration(seconds: 10));
+    test("first fix sets it", () {
+      final anchor = BaroAnchor();
+      expect(anchor.ambient, isNull);
+      anchor.onGround(0, 100, pressure);
+      expect(baroAlt(anchor, pressure), closeTo(100, 0.01));
+    });
+
+    test("a bad first fix is outvoted while the buffer is still filling", () {
+      final anchor = BaroAnchor();
+      anchor.onGround(0, 400, pressure); // a bad fix
+      anchor.onGround(1000, 100, pressure);
+      anchor.onGround(2000, 100, pressure);
+      expect(baroAlt(anchor, pressure), closeTo(100, 0.01));
+    });
+
+    test("ignores non-finite fixes before the buffer fills", () {
+      final anchor = BaroAnchor();
+      anchor.onGround(0, double.nan, pressure);
+      expect(anchor.ambient, isNull);
+      anchor.onGround(1000, 100, pressure);
+      anchor.onGround(2000, double.nan, pressure);
+      expect(baroAlt(anchor, pressure), closeTo(100, 0.01));
+    });
+
+    test("starts filling again after a flight", () {
+      final anchor = BaroAnchor();
+      for (int i = 0; i < 60; i++) {
+        anchor.onGround(i * 1000, 100, pressure);
+      }
+      anchor.onFlight(60000, 100, pressure, maneuvering: false);
+      // Landed somewhere else: the old ground fixes mustn't outvote the new ones.
+      anchor.onGround(61000, 300, pressure);
+      expect(baroAlt(anchor, pressure), closeTo(300, 0.01));
+    });
+
+    test("forgets fixes older than the last groundSamples", () {
+      final anchor = BaroAnchor(groundSamples: 10);
       for (int i = 0; i < 20; i++) {
         anchor.onGround(i * 1000, 100, pressure);
       }
