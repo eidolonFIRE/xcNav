@@ -57,7 +57,7 @@ class GpsJumpFilter {
 
   GpsFixVerdict check(Geo? last, Position position) {
     if (last == null) {
-      _reset();
+      reset();
       return GpsFixVerdict.accept;
     }
 
@@ -68,7 +68,7 @@ class GpsJumpFilter {
         _isPlausible(LatLng(rejected.latitude, rejected.longitude), rejected.altitude,
             rejected.timestamp.millisecondsSinceEpoch, last.spd, position)) {
       // This fix carries on from the rejected one. The GPS solution shifted.
-      _reset();
+      reset();
       return GpsFixVerdict.reanchor;
     }
 
@@ -76,8 +76,9 @@ class GpsJumpFilter {
     final fromSpd = dt <= maxAnchorAge.inMilliseconds ? last.spd : null;
     if (!_isPlausible(last.latlng, last.altGps, last.time, fromSpd, position)) {
       consecutiveRejects++;
-      if (consecutiveRejects > maxConsecutiveRejects || dt > maxAnchorAge.inMilliseconds) {
-        _reset();
+      // A fix older than the anchor can't start a new track: it would put the track out of time order.
+      if (dt > 0 && (consecutiveRejects > maxConsecutiveRejects || dt > maxAnchorAge.inMilliseconds)) {
+        reset();
         return GpsFixVerdict.reanchor;
       }
       // Duplicate or out-of-order fixes can't start a new track.
@@ -85,11 +86,12 @@ class GpsJumpFilter {
       return GpsFixVerdict.reject;
     }
 
-    _reset();
+    reset();
     return GpsFixVerdict.accept;
   }
 
-  void _reset() {
+  /// Forget rejection history, e.g. when the GPS source changes.
+  void reset() {
     consecutiveRejects = 0;
     _rejected = null;
   }
