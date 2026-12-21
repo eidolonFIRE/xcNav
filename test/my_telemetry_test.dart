@@ -133,6 +133,38 @@ void main() {
     expect(telemetry.geo!.hdg, closeTo(90 * 3.14159265 / 180, 0.001));
   });
 
+  test("switch to a 10 Hz external GPS re-stamped before the phone's last fix", () {
+    final telemetry = MyTelemetry();
+    final t0 = DateTime(2026, 11, 7, 10);
+    // 12 m/s north, [offset] meters ahead of the phone's track
+    Position fix(double secs, {double offset = 0}) => Position(
+          longitude: -122,
+          latitude: 37 + (12 * secs + offset) / 111195,
+          timestamp: t0.add(Duration(milliseconds: (secs * 1000).round())),
+          accuracy: 3,
+          altitude: 500,
+          altitudeAccuracy: 1,
+          headingAccuracy: 1,
+          heading: 0,
+          speed: 12,
+          speedAccuracy: 0,
+        );
+    for (final secs in [0.0, 3.0, 6.0]) {
+      expect(telemetry.updateGeo(fix(secs)), true);
+    }
+
+    // External fixes arrive from 6.3 s, stamped 0.9 s earlier. Those older than the phone's last fix are dropped, the
+    // first after it is taken right away.
+    final accepted = [
+      for (int i = 0; i < 10; i++) telemetry.updateGeo(fix(5.4 + i * 0.1, offset: 4), external: true),
+    ];
+    expect(accepted, [false, false, false, false, false, false, false, true, true, true]);
+    final times = telemetry.recordGeo.map((e) => e.time).toList();
+    for (int i = 1; i < times.length; i++) {
+      expect(times[i], greaterThan(times[i - 1]));
+    }
+  });
+
   test("barometer anchor pauses at 1.5 g until 10 s below it", () {
     final now = DateTime(2026, 11, 7, 10);
     final telemetry = MyTelemetry();

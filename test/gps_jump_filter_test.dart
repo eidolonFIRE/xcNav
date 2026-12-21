@@ -90,6 +90,14 @@ void main() {
       expect(filter.consecutiveRejects, 0);
     });
 
+    test("never re-anchors on a fix older than the anchor", () {
+      final filter = GpsJumpFilter(maxConsecutiveRejects: 3);
+      final last = _geo(37, -122, 1000);
+      for (int i = 1; i <= 6; i++) {
+        expect(filter.check(last, _pos(37, -122, 1000 - i * 100)), GpsFixVerdict.reject);
+      }
+    });
+
     test("accepts plausible motion after a long gap", () {
       final filter = GpsJumpFilter();
       // 30 s later, 300 m away in a different direction

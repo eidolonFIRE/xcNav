@@ -74,7 +74,7 @@ class Geo {
       if (dist < 1) {
         hdg = prev.hdg;
       } else {
-        hdg = wrapPi(latlngCalc.bearing(LatLng(prev.lat, prev.lng), LatLng(lat, lng)) * 3.1415926 / 180);
+        hdg = wrapPi(latlngCalc.bearing(LatLng(prev.lat, prev.lng), LatLng(lat, lng)) * pi / 180);
       }
     } else {
       spd = prev?.spd ?? location.speed;

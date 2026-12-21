@@ -198,6 +198,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   void dispose() {
     timer?.cancel();
     _flightEventListener?.cancel();
+    settingsMgr.gpsUpdateInterval.listenable.removeListener(_restartGpsService);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -780,7 +781,22 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   /// [external]: the fix came from an external (BLE) GPS.
   bool updateGeo(Position position, {bool bypassRecording = false, bool external = false}) {
     gpsFix.value = GpsFixQuality(accuracy: position.accuracy, time: clock.now());
-    final verdict = gpsJumpFilter.check(geo, position);
+
+    // Two GPS receivers disagree by meters and their clocks by a fraction of a second, so a fix from the other one
+    // can't be checked against the last for a jump, or give speed / heading against it.
+    final switched = _gpsExternal != null && _gpsExternal != external;
+    if (switched && geo != null && position.timestamp.millisecondsSinceEpoch <= geo!.time) {
+      // Keep recordGeo in time order. (UltraBip fixes are re-stamped earlier than the phone's last.)
+      return false;
+    }
+
+    final GpsFixVerdict verdict;
+    if (switched) {
+      gpsJumpFilter.reset();
+      verdict = GpsFixVerdict.accept;
+    } else {
+      verdict = gpsJumpFilter.check(geo, position);
+    }
     if (verdict == GpsFixVerdict.reject) {
       debugPrint("Rejected GPS jump: ${position.latitude}, ${position.longitude} @ ${position.timestamp}");
       return false;
@@ -789,9 +805,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     if (reanchor) {
       debugPrint("Re-anchoring GPS after repeated rejected fixes.");
     }
-    // Two GPS receivers disagree by meters and their clocks by a fraction of a second, so a fix from the other one
-    // can't give speed / heading against the last.
-    final switched = _gpsExternal != null && _gpsExternal != external;
+    if (switched) {
+      debugPrint("GPS source switched to ${external ? "external" : "phone"}.");
+    }
     _gpsExternal = external;
 
     geoPrev = geo;
