@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:xml/xml.dart';
 
 import 'package:xcnav/models/tfr.dart';
+import 'package:xcnav/tfr_service.dart';
 
 const samples = [
   // https://tfr.faa.gov/save_pages/detail_3_3397.xml
@@ -3498,6 +3499,10 @@ const samples = [
 </XNOTAM-Update>"""
 ];
 
+/// Trimmed from https://tfr.faa.gov/tfrapi/getTfrList (2026-12-20)
+const listSample =
+    r'''[{"notam_id":"6/4613","facility":"ZHU","state":"TX","type":"SPACE OPERATIONS","description":"Starbase, TX, Tuesday, December 22, 2026 Local","mod_date":"12/20/2026 21:54:00","mod_abs_time":"202612202154","is_new":"Y","gid":"6/4613"},{"notam_id":"4/9383","facility":"ZDC","state":"USA","type":"SECURITY","description":"WASHINGTON, DC., USA","mod_date":"09/03/2024 21:12:00","mod_abs_time":"202409032112","is_new":"N","gid":"4/9383"},{"notam_id":"0/0367","facility":"FDC","state":"USA","type":"SECURITY","description":"  USA, Wednesday, January 15, 2020 UTC","mod_date":"01/02/2020 23:07:00","mod_abs_time":"202001022307","is_new":"N","gid":null},{"notam_id":null,"state":"TX"}]''';
+
 void main() {
   test("parse from XML", () {
     for (final each in samples) {
@@ -3554,5 +3559,18 @@ void main() {
     expect(poly.first.first, const LatLng(40, -105));
 
     expect(parseShapesFromText("NOTHING USEFUL HERE").isEmpty, true);
+  });
+
+  test("parse the tfr.faa.gov list", () {
+    final entries = parseTfrList(listSample);
+    expect(entries.map((e) => e.notamId).toList(), ["6/4613", "4/9383", "0/0367"]);
+    expect(entries.map((e) => e.state).toList(), ["TX", "USA", "USA"]);
+    expect(tfrDetailUri(entries.first.notamId).toString(), "https://tfr.faa.gov/download/detail_6_4613.xml");
+  });
+
+  test("detail XML with a UTF-8 BOM", () {
+    final bytes = [0xEF, 0xBB, 0xBF, ...utf8.encode(samples.first)];
+    final tfr = TFR.fromXML(XmlDocument.parse(decodeTfrResponse(bytes)));
+    expect(tfr.shapes.isNotEmpty, true);
   });
 }

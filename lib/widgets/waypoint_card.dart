@@ -24,6 +24,7 @@ class WaypointCard extends StatefulWidget {
     this.onDoubleTap,
     this.showPilots = true,
     this.scale = 1.0,
+    this.trailing,
   });
 
   final Waypoint waypoint;
@@ -38,6 +39,9 @@ class WaypointCard extends StatefulWidget {
   final VoidCallback? onDoubleTap;
 
   final double scale;
+
+  /// Shown at the right end of the card, e.g. an overflow menu.
+  final Widget? trailing;
 
   @override
   State<WaypointCard> createState() => _WaypointCardState();
@@ -194,6 +198,7 @@ class _WaypointCardState extends State<WaypointCard> {
               ],
             ),
           ),
+          if (widget.trailing != null) widget.trailing!,
         ]),
       ),
     );

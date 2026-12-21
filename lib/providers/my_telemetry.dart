@@ -24,6 +24,7 @@ import 'package:xcnav/models/fuel_report.dart';
 import 'package:xcnav/datadog.dart' as dd;
 
 // --- Models
+import 'package:xcnav/models/baro_anchor.dart';
 import 'package:xcnav/models/vario_average.dart';
 import 'package:xcnav/models/geo.dart';
 import 'package:xcnav/models/geoid.dart';
@@ -157,10 +158,25 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   DateTime? _externalBaroTime;
   DateTime? _externalGpsTime;
 
+  /// Source of the latest GPS fix (null before the first)
+  bool? _gpsExternal;
+
   bool get externalBaroActive =>
       _externalBaroTime != null && clock.now().difference(_externalBaroTime!) < externalSensorTimeout;
   bool get externalGpsActive =>
       _externalGpsTime != null && clock.now().difference(_externalGpsTime!) < externalSensorTimeout;
+
+  /// Keeps the barometer's reference pressure tied to GPS altitude (not while maneuvering).
+  final BaroAnchor baroAnchor = BaroAnchor();
+
+  /// At this g or more the barometer reference stops following GPS, and stays paused until g has been below it for
+  /// [anchorResumeAfter]. Simulated on the 2026-11-07 flights (phone GPS altitude lagging ~7 s in dives), this took the
+  /// reading at the hard deck in a spiral from 560 ft too high to under 200 ft, without losing accuracy in level flight.
+  static const double anchorPauseG = 1.5;
+  static const anchorResumeAfter = Duration(seconds: 10);
+
+  /// Time (ms since epoch) of the last g sample at [anchorPauseG] or more.
+  int? _lastHighGTime;
 
   final GeolocatorPlatform _geolocatorPlatform = GeolocatorPlatform.instance;
   Stream<Position>? positionStream;
@@ -192,6 +208,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   void dispose() {
     timer?.cancel();
     _flightEventListener?.cancel();
+    settingsMgr.gpsUpdateInterval.listenable.removeListener(_restartGpsService);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -231,6 +248,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     gForcePrevTimestamp = clock.now().millisecondsSinceEpoch;
 
     assert(globalContext != null, "globalContext in MyTelemetry instance hasn't been set yet!");
+
+    settingsMgr.gpsUpdateInterval.listenable.removeListener(_restartGpsService);
+    settingsMgr.gpsUpdateInterval.listenable.addListener(_restartGpsService);
 
     if (flightEvent.hasListener) {
       flightEvent.close();
@@ -384,6 +404,20 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     _handleBaro(BarometerEvent(pressure, clock.now()), vario: vario);
   }
 
+  /// Record a g-force sample (magnitude in g).
+  @visibleForTesting
+  void addGForce(int time, double g) {
+    gForceRecord.add(TimestampValue<double>(time, g));
+    if (g >= anchorPauseG) _lastHighGTime = time;
+  }
+
+  /// Hard maneuvering (g at [anchorPauseG] or more within [anchorResumeAfter]): GPS altitude lags, so the barometer
+  /// reference doesn't follow it.
+  bool get anchorPaused {
+    final last = _lastHighGTime;
+    return last != null && clock.now().millisecondsSinceEpoch - last < anchorResumeAfter.inMilliseconds;
+  }
+
   DateTime _externalIgnoredLogged = DateTime(0);
 
   /// Rate limited, since external sensors report up to 10hz.
@@ -403,7 +437,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     }
     if (!externalGpsActive) debugPrint("Using external GPS (${position.latitude}, ${position.longitude})");
     _externalGpsTime = clock.now();
-    handleGeoUpdate(globalContext!, position);
+    handleGeoUpdate(globalContext!, position, external: true);
   }
 
   /// G-force is only recorded in flight, so the IMU only runs in flight to save battery.
@@ -427,7 +461,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
         double magnitude =
             sqrt(pow(gForceX / gForceCounter, 2) + pow(gForceY / gForceCounter, 2) + pow(gForceZ / gForceCounter, 2)) /
                 9.8066;
-        gForceRecord.add(TimestampValue<double>(event.timestamp.millisecondsSinceEpoch, magnitude));
+        addGForce(event.timestamp.millisecondsSinceEpoch, magnitude);
 
         // mark timer and reset for next couple samples
         gForcePrevTimestamp = event.timestamp.millisecondsSinceEpoch;
@@ -532,6 +566,14 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     }
   }
 
+  /// Apply a new GPS update interval right away, if GPS is running.
+  void _restartGpsService() {
+    if (_positionStreamSubscription != null && globalContext != null) {
+      _stopGpsService();
+      _startGpsService(globalContext!);
+    }
+  }
+
   void _stopGpsService() {
     if (_positionStreamSubscription != null) {
       _positionStreamSubscription?.cancel();
@@ -541,7 +583,8 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   }
 
   /// Do all the things with a GPS update
-  void handleGeoUpdate(BuildContext context, Position position, {bool bypassRecording = false}) {
+  /// [external]: the fix came from an external (BLE) GPS.
+  void handleGeoUpdate(BuildContext context, Position position, {bool bypassRecording = false, bool external = false}) {
     final client = Provider.of<Client>(context, listen: false);
     final group = Provider.of<Group>(context, listen: false);
     final adsb = Provider.of<ADSB>(context, listen: false);
@@ -560,7 +603,8 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     }
 
     if (position.latitude != 0.0 || position.longitude != 0.0) {
-      final accepted = updateGeo(position, bypassRecording: settingsMgr.groundMode.value || bypassRecording);
+      final accepted =
+          updateGeo(position, bypassRecording: settingsMgr.groundMode.value || bypassRecording, external: external);
 
       if (accepted && geo != null) {
         if (!settingsMgr.groundMode.value || settingsMgr.groundModeTelem.value) {
@@ -746,9 +790,25 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   }
 
   /// Returns false if the fix was rejected as a physically impossible jump.
-  bool updateGeo(Position position, {bool bypassRecording = false}) {
+  /// [external]: the fix came from an external (BLE) GPS.
+  bool updateGeo(Position position, {bool bypassRecording = false, bool external = false}) {
     gpsFix.value = GpsFixQuality(accuracy: position.accuracy, time: clock.now());
-    final verdict = gpsJumpFilter.check(geo, position);
+
+    // Two GPS receivers disagree by meters and their clocks by a fraction of a second, so a fix from the other one
+    // can't be checked against the last for a jump, or give speed / heading against it.
+    final switched = _gpsExternal != null && _gpsExternal != external;
+    if (switched && geo != null && position.timestamp.millisecondsSinceEpoch <= geo!.time) {
+      // Keep recordGeo in time order. (UltraBip fixes are re-stamped earlier than the phone's last.)
+      return false;
+    }
+
+    final GpsFixVerdict verdict;
+    if (switched) {
+      gpsJumpFilter.reset();
+      verdict = GpsFixVerdict.accept;
+    } else {
+      verdict = gpsJumpFilter.check(geo, position);
+    }
     if (verdict == GpsFixVerdict.reject) {
       debugPrint("Rejected GPS jump: ${position.latitude}, ${position.longitude} @ ${position.timestamp}");
       return false;
@@ -757,15 +817,19 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
     if (reanchor) {
       debugPrint("Re-anchoring GPS after repeated rejected fixes.");
     }
+    if (switched) {
+      debugPrint("GPS source switched to ${external ? "external" : "phone"}.");
+    }
+    _gpsExternal = external;
 
     geoPrev = geo;
     // When re-anchoring, don't derive speed/heading from the jump.
-    geo = Geo.fromPosition(position, reanchor ? null : geoPrev, baro, baroAmbient,
+    geo = Geo.fromPosition(position, (reanchor || switched) ? null : geoPrev, baro, baroAmbient,
         forceGpsAltitude: settingsMgr.forceGpsAltitude.value);
 
     if (baro == null || settingsMgr.forceGpsAltitude.value) {
       // Use GPS-based vario when barometer unavailable or GPS-only mode enabled
-      if (geoPrev != null && !reanchor) {
+      if (geoPrev != null && !reanchor && !switched) {
         final vario = (geo!.alt - geoPrev!.alt) / (geo!.time - geoPrev!.time) * 1000;
         _addVarioAverage(geo!.time, vario);
         if (vario.isFinite) {
@@ -792,18 +856,19 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
 
     recordGeo.add(geo!);
 
-    // Drift barometric ambient toward GPS altitude
-    if (inFlight) {
-      // adjust slowly
-      final target = snapBarometerToGpsAlt(geo!.altGps);
-      final current = baroAmbient?.pressure ?? target.pressure;
-      final mixed = (current) + (target.pressure - current) * 0.1;
-      baroAmbient = BarometerEvent(mixed, target.timestamp);
-    } else {
-      // snap to GPS altitude
-      //debugPrint("Snapping ambient pressure to gps altitude. ${unitConverters[UnitType.distFine]!(geo!.altGps)}");
-      baroAmbient = snapBarometerToGpsAlt(geo!.altGps);
+    // Tie the barometer's reference pressure to GPS altitude: median on the ground, slowly in flight, and not while
+    // maneuvering (see BaroAnchor)
+    if (baro != null) {
+      if (inFlight) {
+        baroAnchor.onFlight(geo!.time, geo!.altGps, baro!.pressure, maneuvering: anchorPaused);
+      } else {
+        baroAnchor.onGround(geo!.time, geo!.altGps, baro!.pressure);
+      }
     }
+    final ambient = baroAnchor.ambient;
+    baroAmbient = ambient != null && baro != null
+        ? BarometerEvent(ambient, clock.now())
+        : snapBarometerToGpsAlt(geo!.altGps);
 
     // --- In-Flight detector
     if (globalContext != null && settingsMgr.autoRecordFlight.value) {
