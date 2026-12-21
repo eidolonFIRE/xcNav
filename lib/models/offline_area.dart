@@ -24,10 +24,12 @@ const Map<String, int> offlineTilesPerSecond = {
 const offlineParallelThreads = 4;
 
 /// Fallback average tile size (bytes) when the browse cache doesn't have enough tiles to measure.
-/// Measured from a browse cache sample (topo 130, sectional 91, satellite 198, dem 11 tiles).
+/// Measured from a browse cache sample (topo 130, satellite 198, dem 11 tiles).
+/// Sectional: 169 chart tiles sampled from the tile server (z6-10, weighted by tile count per zoom).
+/// Blank tiles outside chart coverage are ~120 bytes, so areas off the charts come in well under this.
 const Map<String, int> defaultAvgTileBytes = {
   "topo": 40000,
-  "sectional": 32000,
+  "sectional": 33000,
   "satellite": 17500,
   demLayerName: 85000,
 };
@@ -138,8 +140,11 @@ class OfflineArea {
   List<DownloadJob> planJobs() {
     final List<DownloadJob> jobs = [];
     for (final src in layers) {
-      jobs.add(
-          DownloadJob(src: src, minZoom: offlineMinZoom, maxZoom: offlineMaxZoom(src), storeName: storeName(src.name)));
+      jobs.add(DownloadJob(
+          src: src,
+          minZoom: max(offlineMinZoom, mapTileMinNativeZoom(src)),
+          maxZoom: offlineMaxZoom(src),
+          storeName: storeName(src.name)));
     }
     for (final z in demZoomLevels) {
       jobs.add(DownloadJob(src: null, minZoom: z, maxZoom: z, storeName: storeName(demLayerName)));

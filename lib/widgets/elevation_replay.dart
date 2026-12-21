@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:xcnav/models/climb_stats.dart';
 import 'package:xcnav/models/geo.dart';
 import 'package:xcnav/models/log_view.dart';
 import 'package:xcnav/units.dart';
@@ -47,6 +48,17 @@ class ElevationReplay extends StatelessWidget {
                         LineChartData(
                             gridData: FlGridData(verticalInterval: verticalLineInterval(logView.timeRange.duration)),
                             clipData: FlClipData.horizontal(),
+                            // Best climbs in warm colors, only those in view
+                            rangeAnnotations: RangeAnnotations(
+                                verticalRangeAnnotations: bestClimbBands(logView.log, view: logView.timeRange)),
+                            // Ends within 4 px at this zoom share one line
+                            extraLinesData: ExtraLinesData(
+                                verticalLines: bestClimbEdges(logView.log,
+                                    view: logView.timeRange,
+                                    mergeMs: (4 *
+                                            logView.timeRange.duration.inMilliseconds /
+                                            max(1.0, MediaQuery.of(context).size.width - 18))
+                                        .round())),
                             maxY: logView.samples.map((e) => unitConverters[UnitType.distFine]!(e.alt)).max + 100,
                             minY: unitConverters[UnitType.distFine]!(min(logView.log.samples.map((e) => e.alt).min - 10,
                                 logView.log.samples.map((e) => e.ground).nonNulls.min - 10)),

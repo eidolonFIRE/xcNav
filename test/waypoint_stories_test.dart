@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -27,6 +26,7 @@ import 'package:xcnav/providers/wind.dart';
 import 'package:xcnav/settings_service.dart';
 import 'package:xcnav/views/view_map.dart';
 import 'package:xcnav/views/view_waypoints.dart';
+import 'package:xcnav/widgets/waypoint_card.dart';
 
 import 'mock_providers.dart';
 import 'test_localization.dart';
@@ -77,6 +77,17 @@ void main() {
         lazy: false,
       )
     ], child: const XCNav()));
+  }
+
+  /// Deletes a waypoint from the waypoints list through its "⋮" menu, confirming the dialog.
+  Future<void> deleteFromList(PatrolTester $, String name) async {
+    await $(WaypointCard).containing(name).$(Icons.more_vert).tap(settlePolicy: SettlePolicy.noSettle);
+    await $.pump(const Duration(seconds: 1));
+    await $(ListTile).$("Delete").tap(settlePolicy: SettlePolicy.noSettle);
+    await $.pump(const Duration(seconds: 1));
+    await $.waitUntilVisible($(AlertDialog));
+    await $(AlertDialog).$("Delete").tap(settlePolicy: SettlePolicy.noSettle);
+    await $.pump(const Duration(seconds: 1));
   }
 
   setUpAll(() async {
@@ -135,11 +146,7 @@ void main() {
       final bottomBarRect = $.tester.getRect($(BottomNavigationBar));
       await $.tester.tapAt(Offset(bottomBarRect.width * 3.5 / 5, bottomBarRect.top + bottomBarRect.height / 2));
       await $.waitUntilVisible($(ViewWaypoints));
-      await $.tester.drag($(Slidable).$("my test waypoint"), const Offset(300, 0));
-      await $.pump(const Duration(seconds: 2));
-      await $(SlidableAction)
-          .which<SlidableAction>((widget) => widget.backgroundColor == Colors.red)
-          .tap(settlePolicy: SettlePolicy.noSettle);
+      await deleteFromList($, "my test waypoint");
 
       // --- Check waypoint deleted
       expect(activePlan.waypoints.length, 0);
@@ -187,11 +194,7 @@ void main() {
     await $.waitUntilVisible($("my test waypoint"));
 
     // --- Delete the waypoint
-    await $.tester.drag($(Slidable).$("my test waypoint"), const Offset(300, 0));
-    await $.pump(const Duration(seconds: 2));
-    await $(SlidableAction)
-        .which<SlidableAction>((widget) => widget.backgroundColor == Colors.red)
-        .tap(settlePolicy: SettlePolicy.noSettle);
+    await deleteFromList($, "my test waypoint");
 
     // --- Check waypoint deleted, and still in collection
     expect(activePlan.waypoints.length, 0);
