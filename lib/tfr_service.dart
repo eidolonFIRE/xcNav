@@ -5,7 +5,6 @@ import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
-import 'package:html/parser.dart' as parser;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
@@ -100,7 +99,50 @@ extension DateFormatTryParse on DateFormat {
   }
 }
 
-/// List all TFRs available on https://tfr.faa.gov
+/// JSON list of every current TFR, used by the https://tfr.faa.gov/tfr3/ app.
+/// (The old `/tfr2/list.jsp` page now redirects to that app.)
+const tfrListUrl = "https://tfr.faa.gov/tfrapi/getTfrList";
+
+/// XNOTAM detail of one TFR, ex: `6/2436` -> https://tfr.faa.gov/download/detail_6_2436.xml
+/// (The old `/save_pages/detail_*.xml` path now answers 404.)
+Uri tfrDetailUri(String notamId) =>
+    Uri.parse("https://tfr.faa.gov/download/detail_${notamId.replaceAll("/", "_")}.xml");
+
+/// One row of [tfrListUrl].
+typedef TfrListEntry = ({String notamId, String? state});
+
+/// Parse [tfrListUrl] into the NOTAM id and state code of each TFR.
+List<TfrListEntry> parseTfrList(String body) {
+  final List<TfrListEntry> entries = [];
+  for (final each in jsonDecode(body) as List<dynamic>) {
+    final notamId = _notamIdExpr.firstMatch(each["notam_id"] as String? ?? "")?.group(1);
+    if (notamId == null) continue;
+    entries.add((notamId: notamId, state: each["state"] as String?));
+  }
+  return entries;
+}
+
+/// tfr.faa.gov serves UTF-8 without a charset in the content type, and the detail XML starts with a BOM.
+String decodeTfrResponse(List<int> bytes) => utf8.decode(bytes, allowMalformed: true).replaceFirst("\uFEFF", "");
+
+/// Fetch and parse one TFR. Returns null if it can't be fetched or parsed.
+Future<TFR?> _fetchTfr(String notamId) async {
+  final uri = tfrDetailUri(notamId);
+  try {
+    final response = await http.get(uri);
+    if (response.statusCode != 200) {
+      error("Couldn't fetch TFR", attributes: {"notamUri": uri.toString(), "statusCode": response.statusCode});
+      return null;
+    }
+    return TFR.fromXML(XmlDocument.parse(decodeTfrResponse(response.bodyBytes)));
+  } catch (err, trace) {
+    error("Couldn't parse TFR: ${uri.toString()}",
+        errorMessage: err.toString(), errorStackTrace: trace, attributes: {"notamUri": uri.toString()});
+    return null;
+  }
+}
+
+/// List all TFRs available on https://tfr.faa.gov near [center].
 Future<List<TFR?>?> _fetchTfrs(LatLng center) async {
   if (_lastFetched != null && (_lastFetched?.isAfter(clock.now().subtract(const Duration(minutes: 10))) ?? true)) {
     // Fetching too soon since last request.
@@ -108,53 +150,29 @@ Future<List<TFR?>?> _fetchTfrs(LatLng center) async {
   }
   _lastFetched = clock.now();
 
-  final listResponse = await http.get(Uri.parse('https://tfr.faa.gov/tfr2/list.jsp'));
-
-  if (listResponse.statusCode != 200) {
-    debugPrint("Couldn't get TFRs from online resource.");
+  final List<TfrListEntry> entries;
+  try {
+    final listResponse = await http.get(Uri.parse(tfrListUrl));
+    if (listResponse.statusCode != 200) {
+      debugPrint("Couldn't get TFRs from online resource (${listResponse.statusCode}).");
+      return null;
+    }
+    entries = parseTfrList(decodeTfrResponse(listResponse.bodyBytes));
+  } catch (err, trace) {
+    error("Couldn't fetch TFR list", errorMessage: err.toString(), errorStackTrace: trace);
     return null;
   }
 
-  final document = parser.parse(listResponse.body);
-
-  List<Completer<TFR?>> completers = [];
-
-  document.getElementsByTagName("tr").forEach((element) async {
-    // print(element.getElementsByTagName("a").map((e) => e.text).join(",").toString());
-    final row = element.getElementsByTagName("a").toList();
-
-    if (row.length > 2 && dateFormat.tryParse(row[0].text) != null) {
-      final completer = Completer<TFR?>();
-      completers.add(completer);
-      // Found tfr row
-      final notamID = _notamIdExpr.firstMatch(row[1].text)!.group(1)!.replaceAll("/", "_");
-      final stateCode = row[3].text;
-      final stateCentroid = stateCentroids[stateCode];
-      // Nation-wide TFRs (ex: Washington DC SFRA) have no state, so they're filtered by shape after parsing.
-      if (stateCentroid == null || latlngCalc.distance(center, stateCentroid) < _maxDistance) {
-        // https://tfr.faa.gov/save_pages/detail_3_3397.xml
-        final tfrUri = Uri.tryParse("https://tfr.faa.gov/save_pages/detail_$notamID.xml");
-        if (tfrUri != null) {
-          // Found tfr page
-          final tfrDocument = XmlDocument.parse((await http.get(tfrUri)).body);
-          try {
-            final tfr = TFR.fromXML(tfrDocument);
-            if (stateCentroid != null ||
-                tfr.shapes.any((shape) => shape.any((p) => latlngCalc.distance(center, p) < _maxDistance))) {
-              completer.complete(tfr);
-              return;
-            }
-          } catch (err, trace) {
-            final msg = "Couldn't parse TFR: ${tfrUri.toString()}";
-            error(msg,
-                errorMessage: err.toString(), errorStackTrace: trace, attributes: {"notamUri": tfrUri.toString()});
-          }
-        } else {
-          error("Couldn't parse TFR uri", attributes: {"notamId": notamID});
-        }
-      }
-      completer.complete(null);
+  return await Future.wait(entries.map((entry) async {
+    final stateCentroid = stateCentroids[entry.state];
+    // Nation-wide TFRs (ex: Washington DC SFRA, state "USA") have no state, so they're filtered by shape after parsing.
+    if (stateCentroid != null && latlngCalc.distance(center, stateCentroid) >= _maxDistance) return null;
+    final tfr = await _fetchTfr(entry.notamId);
+    if (tfr == null) return null;
+    if (stateCentroid != null ||
+        tfr.shapes.any((shape) => shape.any((p) => latlngCalc.distance(center, p) < _maxDistance))) {
+      return tfr;
     }
-  });
-  return await Future.wait<TFR?>(completers.map((e) => e.future).toList());
+    return null;
+  }));
 }
