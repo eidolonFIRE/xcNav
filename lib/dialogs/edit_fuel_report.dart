@@ -29,6 +29,8 @@ Future<FuelReport?> dialogEditFuelReport(
 
         return StatefulBuilder(builder: (context, setState) {
           return AlertDialog(
+            // The keyboard opens right away; scroll instead of overflowing
+            scrollable: true,
             title: Text("Report Fuel Level".tr()),
             content: Column(
               mainAxisSize: MainAxisSize.min,
