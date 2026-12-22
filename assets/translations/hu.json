@@ -1,4 +1,12 @@
 {
+    "power_save": {
+        "title_ios": "Az Alacsony energiamód be van kapcsolva",
+        "title_android": "Az energiatakarékos mód be van kapcsolva",
+        "message_ios": "Az Alacsony energiamód lassítja a GPS-frissítéseket és a háttértevékenységet, ami hiányokat okozhat a repülési naplóban és késleltetheti a figyelmeztetéseket.\nRepülés előtt kapcsold ki az Alacsony energiamódot.",
+        "message_android": "Az energiatakarékos mód lassítja a GPS-frissítéseket, és a háttérben szüneteltetheti az xcNavot, ami hiányokat okozhat a repülési naplóban és késleltetheti a figyelmeztetéseket.\nRepülés előtt kapcsold ki az energiatakarékos módot.",
+        "snackbar_ios": "Az Alacsony energiamód be van kapcsolva, a repülési napló és a figyelmeztetések sérülhetnek",
+        "snackbar_android": "Az energiatakarékos mód be van kapcsolva, a repülési napló és a figyelmeztetések sérülhetnek"
+    },
     "meshtastic": {
         "title": "Meshtastic",
         "status_disconnected": "Rádió leválasztva",
@@ -125,6 +133,7 @@
             "glide_range_inner_color": "Belső szín",
             "primary_altimeter": "Elsődleges magasságmérő",
             "altimeter_vsi_thresh": "Magasságmérő nyíl küszöbértéke (m/s)",
+            "vario_smoothing": "Variométer simítás",
             "waypoint_tap_radius": "Útvonalpont érintési sugara (mm)",
             "right_hand_ui": "Jobbkezes felhasználói felület",
             "always_show_pilot_names": "Pilótanevek mindig látszanak",
@@ -217,7 +226,8 @@
             "check_clear_avatars": "Biztosan törölni szeretnéd az összes cache-elt avatárt?",
             "merge_logs": "Egyesíted a két naplót egy repüléssé?",
             "delete_log": "Biztosan törölni szeretnéd ezt a naplót?",
-            "delete_plan": "Biztosan törölni szeretnéd ezt a tervet?"
+            "delete_plan": "Biztosan törölni szeretnéd ezt a tervet?",
+            "delete_waypoint": "Törlöd a(z) \"{}\" útvonalpontot?"
         },
         "warn": {
             "clear_all_waypoints_in_group": "Ez az összes útvonalpontot törli a csoport minden tagjánál!",
@@ -257,7 +267,9 @@
         "Load_All": "Összes betöltése",
         "Load_Selected": "Kijelöltek betöltése",
         "import": "Importál",
-        "export_all": "Összes exportálása"
+        "export_all": "Összes exportálása",
+        "save_to_collection": "Mentés gyűjteménybe",
+        "windy_forecast": "Windy előrejelzés"
     },
     "Library": "Könyvtár",
     "Search": "Keresés",
@@ -326,6 +338,11 @@
         "off_hint": "Siklási tartomány elrejtése",
         "auto_hint": "Megjelenítés 1:1 és 12:1 közötti siklásnál",
         "always_hint": "Mindig látható. Siklás nélkül az alapértelmezett siklószámot használja."
+    },
+    "vario_smoothing": {
+        "fast": "Gyors reagálás",
+        "medium": "Közepes",
+        "slow": "Lassú reagálás"
     },
     "Private": "Magán",
     "No radio frequencies listed": "Nincs megadott rádiófrekvencia",

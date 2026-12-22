@@ -8,6 +8,7 @@ import 'package:xcnav/locale.dart';
 import 'package:xcnav/map_service.dart';
 import 'package:xcnav/models/flight_detector.dart';
 import 'package:xcnav/models/glide_range.dart';
+import 'package:xcnav/models/vario_smoother.dart';
 
 import 'package:xcnav/providers/adsb.dart';
 import 'package:xcnav/units.dart';
@@ -127,6 +128,9 @@ class SettingConfig<T> {
             case "GlideRangeMode":
               _value = ValueNotifier<T>(GlideRangeMode.values[loadedInt] as T);
               break;
+            case "VarioSmoothing":
+              _value = ValueNotifier<T>(VarioSmoothing.values[loadedInt] as T);
+              break;
             default:
               throw "Unrecognized enum class ${T.toString()}";
           }
@@ -234,6 +238,7 @@ class SettingsMgr {
   // --- UI
   late final SettingConfig<AltimeterMode> primaryAltimeter;
   late final SettingConfig<double> altimeterVsiThresh;
+  late final SettingConfig<VarioSmoothing> varioSmoothing;
   late final SettingConfig<bool> mapControlsRightSide;
   late final SettingConfig<double> waypointTapRadius;
   late final SettingConfig<bool> showPilotNames;
@@ -359,6 +364,10 @@ class SettingsMgr {
           height: 20,
         ),
         description: "The \"deadzone\" for the up/down arrow next to altimeter.");
+    varioSmoothing = SettingConfig(this, prefs, "UI", "varioSmoothing", VarioSmoothing.medium,
+        title: "vario_smoothing",
+        icon: const Icon(Icons.av_timer),
+        description: "How much the vario is smoothed. Slower is steadier but reacts later.");
     waypointTapRadius = SettingConfig(this, prefs, "UI", "waypointTapRadius", 8.0,
         title: "waypoint_tap_radius",
         icon: const Icon(Icons.touch_app),

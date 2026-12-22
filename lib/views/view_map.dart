@@ -147,6 +147,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
   @override
   void dispose() {
     settingsMgr.mapControlsRightSide.listenable.removeListener(_onControlsSideChanged);
+    openAipService.hideView();
     super.dispose();
   }
 
@@ -308,6 +309,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
   }
 
   void onMapPositionChanged(MapCamera mapPosition, bool hasGesture) {
+    openAipService.showView(mapPosition.center, mapPosition.zoom);
     if (lastSavedLastKnownLatLng == null ||
         lastSavedLastKnownLatLng!.difference(DateTime.now()).abs() > const Duration(minutes: 2)) {
       lastSavedLastKnownLatLng = DateTime.now();
@@ -554,6 +556,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
           setState(() {
             mapReady = true;
           });
+          openAipService.showView(mapController.camera.center, mapController.camera.zoom);
         },
         interactionOptions: InteractionOptions(
             flags:

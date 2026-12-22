@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:clock/clock.dart';
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:xcnav/datadog.dart';
 import 'package:xcnav/dem_service.dart';
+import 'package:xcnav/secrets.dart';
 import 'package:xcnav/services/openaip_service.dart';
 
 enum MapTileSrc {
@@ -47,16 +49,30 @@ TileProvider? _makeTileProvider(String instanceName) {
 final Map<MapTileSrc, TileLayer> _tileLayersCache = {};
 
 bool _fetchingVfrVersion = false;
+DateTime? _lastVfrVersionFetch;
 String? _vfrVersion;
 
-/// Current VFR sectional chart cycle (part of the sectional tile URL)
+const _vfrVersionPrefsKey = "vfrEdition";
+
+/// Current VFR sectional chart edition (eg. "2026-10-29"). Part of the sectional tile URL.
 String? get vfrVersion => _vfrVersion;
+
+/// Shallowest zoom level each tile source actually serves
+int mapTileMinNativeZoom(MapTileSrc src) {
+  switch (src) {
+    case MapTileSrc.sectional:
+      return 4;
+    case MapTileSrc.satellite:
+    case MapTileSrc.topo:
+      return 0;
+  }
+}
 
 /// Deepest zoom level each tile source actually serves
 int mapTileMaxNativeZoom(MapTileSrc src) {
   switch (src) {
     case MapTileSrc.sectional:
-      return 11;
+      return 12;
     case MapTileSrc.satellite:
       return 19;
     case MapTileSrc.topo:
@@ -67,7 +83,7 @@ int mapTileMaxNativeZoom(MapTileSrc src) {
 String _getUrlTemplate(MapTileSrc src) {
   switch (src) {
     case MapTileSrc.sectional:
-      return 'http://vfrmap.com/${_vfrVersion ?? "20240711"}/tiles/vfrc/{z}/{y}/{x}.jpg';
+      return '$maptilesVfrUrl${_vfrVersion ?? "unknown"}/{z}/{x}/{y}.png';
     case MapTileSrc.satellite:
       return 'http://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
     case MapTileSrc.topo:
@@ -82,8 +98,8 @@ TileLayer _buildMapTileLayer(MapTileSrc tileSrc) {
       return TileLayer(
         urlTemplate: _getUrlTemplate(tileSrc),
         tileProvider: _makeTileProvider(tileName),
+        minNativeZoom: mapTileMinNativeZoom(tileSrc),
         maxNativeZoom: mapTileMaxNativeZoom(tileSrc),
-        tms: true,
         panBuffer: 0,
         evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
         errorTileCallback: (tile, error, stackTrace) {
@@ -132,7 +148,6 @@ TileLayer _buildMapTileLayer(MapTileSrc tileSrc) {
     //     },
     //   );
     case MapTileSrc.topo:
-      debugPrint("------ make tile layer ----");
       return TileLayer(
         urlTemplate: _getUrlTemplate(tileSrc),
         // urlTemplate: "https://tile.tracestrack.com/topo__/{z}/{x}/{y}.png?key={apiKey}",
@@ -152,10 +167,9 @@ TileLayer _buildMapTileLayer(MapTileSrc tileSrc) {
 }
 
 /// Bare tile layer for bulk downloading / counting tiles. Must match the URL scheme of [getMapTileLayer].
-TileLayer mapTileDownloadLayer(MapTileSrc tileSrc) =>
-    TileLayer(urlTemplate: _getUrlTemplate(tileSrc), tms: tileSrc == MapTileSrc.sectional);
+TileLayer mapTileDownloadLayer(MapTileSrc tileSrc) => TileLayer(urlTemplate: _getUrlTemplate(tileSrc));
 
-TileLayer getMapTileLayer(MapTileSrc tileSrc) {
+TileLayer _getCachedTileLayer(MapTileSrc tileSrc) {
   if (_tileLayersCache.containsKey(tileSrc)) {
     return _tileLayersCache[tileSrc]!;
   } else {
@@ -163,6 +177,18 @@ TileLayer getMapTileLayer(MapTileSrc tileSrc) {
     _tileLayersCache[tileSrc] = newTileLayer;
     return newTileLayer;
   }
+}
+
+/// Map layer(s) to render for a tile source.
+/// Sectional tiles are transparent outside chart coverage, so topo is drawn underneath.
+Widget getMapTileLayer(MapTileSrc tileSrc) {
+  if (tileSrc == MapTileSrc.sectional) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [_getCachedTileLayer(MapTileSrc.topo), _getCachedTileLayer(MapTileSrc.sectional)],
+    );
+  }
+  return _getCachedTileLayer(tileSrc);
 }
 
 final Map<MapTileSrc, Image> mapTileThumbnails = {
@@ -193,34 +219,48 @@ final Map<MapTileSrc, Image> mapTileThumbnails = {
   // )
 };
 
+/// Fetch the current sectional edition from the tile server's `current.json`.
+/// Throttled since tile errors also trigger this.
 Future fetchVFRversion() async {
-  if (!_fetchingVfrVersion) {
-    _fetchingVfrVersion = true;
-    final resp = await http.get(Uri.parse("https://vfrmap.com/js/map.js?1"));
-    _fetchingVfrVersion = false;
-
-    if (resp.statusCode == 200) {
-      final dateMatch = RegExp(r"var [\w]{1,2}='(20[\d]{6})';").firstMatch(resp.body);
-      if (dateMatch != null) {
-        final date = dateMatch.group(1);
-        if (date != null) {
-          _vfrVersion = date;
-          debugPrint("Fetched VFR map version: $_vfrVersion");
-          SharedPreferences.getInstance().then((value) => value.setString("vfrVersion", date));
-        }
-      }
+  if (_fetchingVfrVersion) return;
+  if (_lastVfrVersionFetch != null && clock.now().difference(_lastVfrVersionFetch!) < const Duration(minutes: 1)) {
+    return;
+  }
+  _fetchingVfrVersion = true;
+  _lastVfrVersionFetch = clock.now();
+  try {
+    final resp = await http.get(Uri.parse("${maptilesVfrUrl}current.json")).timeout(const Duration(seconds: 10));
+    if (resp.statusCode != 200) {
+      error("Failed to fetch VFR map version", errorMessage: "HTTP ${resp.statusCode}");
+      return;
     }
+    final edition = jsonDecode(resp.body)["edition"];
+    if (edition is String && edition.isNotEmpty) {
+      debugPrint("Fetched VFR map version: $edition");
+      if (edition != _vfrVersion) {
+        _vfrVersion = edition;
+        // Rebuild the layer with the new URL next time it's requested
+        _tileLayersCache.remove(MapTileSrc.sectional);
+      }
+      (await SharedPreferences.getInstance()).setString(_vfrVersionPrefsKey, edition);
+    }
+  } catch (e, trace) {
+    error("Failed to fetch VFR map version", errorMessage: e.toString(), errorStackTrace: trace);
+  } finally {
+    _fetchingVfrVersion = false;
   }
 }
 
 Future initVFRversion() async {
   final prefs = await SharedPreferences.getInstance();
-  final cached = prefs.getString("vfrVersion");
+  final cached = prefs.getString(_vfrVersionPrefsKey);
   if (cached != null) {
     _vfrVersion = cached;
     debugPrint("Loaded VFR map version: $_vfrVersion");
-  } else {
+    // Check for a newer edition in the background
     fetchVFRversion();
+  } else {
+    await fetchVFRversion();
   }
 }
 

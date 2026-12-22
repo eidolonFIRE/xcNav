@@ -212,7 +212,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(3, 3617141677469130273),
     name: 'OpenAipAreaRecord',
-    lastPropertyId: const obx_int.IdUid(5, 498900888612230234),
+    lastPropertyId: const obx_int.IdUid(6, 4455128998338832687),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -243,6 +243,12 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(5, 498900888612230234),
         name: 'downloadedAt',
         type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(6, 4455128998338832687),
+        name: 'noAirports',
+        type: 1,
         flags: 0,
       ),
     ],
@@ -570,12 +576,13 @@ obx_int.ModelDefinition getObjectBoxModel() {
         object.id = id;
       },
       objectToFB: (OpenAipAreaRecord object, fb.Builder fbb) {
-        fbb.startTable(6);
+        fbb.startTable(7);
         fbb.addInt64(0, object.id);
         fbb.addFloat64(1, object.lat);
         fbb.addFloat64(2, object.lng);
         fbb.addFloat64(3, object.radius);
         fbb.addInt64(4, object.downloadedAt);
+        fbb.addBool(5, object.noAirports);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -612,12 +619,19 @@ obx_int.ModelDefinition getObjectBoxModel() {
           12,
           0,
         );
+        final noAirportsParam = const fb.BoolReader().vTableGet(
+          buffer,
+          rootOffset,
+          14,
+          false,
+        );
         final object = OpenAipAreaRecord(
           id: idParam,
           lat: latParam,
           lng: lngParam,
           radius: radiusParam,
           downloadedAt: downloadedAtParam,
+          noAirports: noAirportsParam,
         );
 
         return object;
@@ -799,5 +813,10 @@ class OpenAipAreaRecord_ {
   /// See [OpenAipAreaRecord.downloadedAt].
   static final downloadedAt = obx.QueryIntegerProperty<OpenAipAreaRecord>(
     _entities[2].properties[4],
+  );
+
+  /// See [OpenAipAreaRecord.noAirports].
+  static final noAirports = obx.QueryBooleanProperty<OpenAipAreaRecord>(
+    _entities[2].properties[5],
   );
 }
