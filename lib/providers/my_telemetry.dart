@@ -25,6 +25,7 @@ import 'package:xcnav/datadog.dart' as dd;
 
 // --- Models
 import 'package:xcnav/models/baro_anchor.dart';
+import 'package:xcnav/models/vario_smoother.dart';
 import 'package:xcnav/models/geo.dart';
 import 'package:xcnav/models/geoid.dart';
 import 'package:xcnav/models/gps_jump_filter.dart';
@@ -122,8 +123,16 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   /// Latest Barometric Reading
   BarometerEvent? baro;
 
-  /// Live vario (smoothed)
+  /// Live vario (m/s), smoothed per the "Vario Smoothing" setting
   ValueNotifier<double> varioSmooth = ValueNotifier(0);
+
+  final VarioSmoother _varioSmoother = VarioSmoother();
+
+  /// Feed a climb rate (m/s) measured up to [timeMs] into [varioSmooth].
+  void _updateVario(int timeMs, double rate) {
+    _varioSmoother.window = settingsMgr.varioSmoothing.value.window;
+    varioSmooth.value = _varioSmoother.add(timeMs, rate);
+  }
 
   /// Live speed (smoothed)
   ValueNotifier<double> speedSmooth = ValueNotifier(0);
@@ -360,12 +369,12 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
   }
 
   /// Handle barometer changes (run the vario).
-  /// [vario] (m/s) is used as-is, without our smoothing, when the sensor provides its own (already smoothed).
+  /// [vario] (m/s) is used in place of one derived from pressure when the sensor provides its own.
   void _handleBaro(BarometerEvent event, {double? vario}) {
     final baroPrev = baro;
     baro = event;
     if (vario != null) {
-      varioSmooth.value = vario.isFinite ? vario : 0;
+      _updateVario(event.timestamp.millisecondsSinceEpoch, vario);
       return;
     }
     if (baroPrev != null && baroPrev.timestamp.isBefore(baro!.timestamp)) {
@@ -373,11 +382,7 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
           (altFromBaro(baro!.pressure, baroAmbient?.pressure) - altFromBaro(baroPrev.pressure, baroAmbient?.pressure)) /
               (baro!.timestamp.difference(baroPrev.timestamp)).inMilliseconds *
               1000;
-      if (rawVario.isFinite) {
-        varioSmooth.value = varioSmooth.value * 0.8 + rawVario * 0.2;
-      } else {
-        varioSmooth.value = 0;
-      }
+      _updateVario(event.timestamp.millisecondsSinceEpoch, rawVario);
     }
   }
 
@@ -819,11 +824,9 @@ class MyTelemetry with ChangeNotifier, WidgetsBindingObserver {
       // Use GPS-based vario when barometer unavailable or GPS-only mode enabled
       if (geoPrev != null && !reanchor && !switched) {
         final vario = (geo!.alt - geoPrev!.alt) / (geo!.time - geoPrev!.time) * 1000;
-        if (vario.isFinite) {
-          varioSmooth.value = varioSmooth.value * 0.8 + vario * 0.2;
-        } else {
-          varioSmooth.value = 0;
-        }
+        _updateVario(geo!.time, vario);
+      } else {
+        _varioSmoother.skipTo(geo!.time);
       }
     }
 

@@ -133,6 +133,7 @@
             "glide_range_inner_color": "Belső szín",
             "primary_altimeter": "Elsődleges magasságmérő",
             "altimeter_vsi_thresh": "Magasságmérő nyíl küszöbértéke (m/s)",
+            "vario_smoothing": "Variométer simítás",
             "right_hand_ui": "Jobbkezes felhasználói felület",
             "always_show_pilot_names": "Pilótanevek mindig látszanak",
             "hide_wind_observations": "Szélmegfigyelések elrejtése",
@@ -336,6 +337,11 @@
         "off_hint": "Siklási tartomány elrejtése",
         "auto_hint": "Megjelenítés 1:1 és 12:1 közötti siklásnál",
         "always_hint": "Mindig látható. Siklás nélkül az alapértelmezett siklószámot használja."
+    },
+    "vario_smoothing": {
+        "fast": "Gyors reagálás",
+        "medium": "Közepes",
+        "slow": "Lassú reagálás"
     },
     "Private": "Magán",
     "No radio frequencies listed": "Nincs megadott rádiófrekvencia",

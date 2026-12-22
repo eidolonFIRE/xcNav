@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:path_provider/path_provider.dart' as path_provider;
 import 'package:xcnav/dialogs/flight_detection_dialog.dart';
 import 'package:xcnav/locale.dart';
+import 'package:xcnav/models/vario_smoother.dart';
 
 // Providers
 import 'package:xcnav/providers/profile.dart';
@@ -384,6 +385,23 @@ class _SettingsEditorState extends State<SettingsEditor> {
                                                         .map((size) => DropdownMenuItem(
                                                             value: size,
                                                             child: Text(size.toString().split(".").last.tr())))
+                                                        .toList()),
+                                              );
+                                              break;
+                                            case "VarioSmoothing":
+                                              trailing = SizedBox(
+                                                width: 150,
+                                                child: DropdownButtonFormField<VarioSmoothing>(
+                                                    initialValue: e.config!.value,
+                                                    onChanged: (value) {
+                                                      if (value != null) {
+                                                        e.config!.value = value;
+                                                      }
+                                                    },
+                                                    items: VarioSmoothing.values
+                                                        .map((smoothing) => DropdownMenuItem(
+                                                            value: smoothing,
+                                                            child: Text("vario_smoothing.${smoothing.name}".tr())))
                                                         .toList()),
                                               );
                                               break;
