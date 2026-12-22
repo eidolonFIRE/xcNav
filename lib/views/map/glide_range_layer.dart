@@ -10,6 +10,7 @@ import 'package:xcnav/models/glide_range.dart';
 import 'package:xcnav/providers/my_telemetry.dart';
 import 'package:xcnav/providers/wind.dart';
 import 'package:xcnav/services/glide_range_service.dart';
+import 'package:xcnav/services/wind_table_service.dart';
 import 'package:xcnav/settings_service.dart';
 
 /// Cells from the edge of the reachable area to where the fill has faded to fully transparent.
@@ -136,6 +137,7 @@ class _GlideRangeLayerState extends State<GlideRangeLayer> {
         vario: myTelemetry.varioSmooth.value,
         speed: myTelemetry.speedSmooth.value,
         wind: Provider.of<Wind>(context, listen: false).result,
+        windTable: myTelemetry.geo == null ? null : windTableService.freshTable(myTelemetry.geo!.time),
         mode: settingsMgr.glideRangeMode.value,
         defaultRatio: settingsMgr.glideRangeDefaultRatio.value,
         margin: settingsMgr.glideRangeMargin.value);

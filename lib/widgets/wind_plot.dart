@@ -24,8 +24,12 @@ class WindPlotPainter extends CustomPainter {
 
   late final Paint _barbPaint;
 
+  /// Older ground speed points (same frame as [dataX] / [dataY]), each drawn at its own opacity (0 to 1)
+  final List<({double x, double y, double opacity})> history;
+
   WindPlotPainter(
-      double width, this.dataX, this.dataY, this.maxValue, this.circleCenter, this.circleRadius, this.northlock) {
+      double width, this.dataX, this.dataY, this.maxValue, this.circleCenter, this.circleRadius, this.northlock,
+      {this.history = const []}) {
     _paintSample = Paint()
       ..color = Colors.red
       ..style = PaintingStyle.fill;
@@ -78,6 +82,12 @@ class WindPlotPainter extends CustomPainter {
         Offset(size.width * (1 - pad), size.height / 2), Offset(size.width * pad, size.height / 2), _paintGrid);
     canvas.drawLine(
         Offset(size.width / 2, size.height * (1 - pad)), Offset(size.width / 2, size.height * pad), _paintGrid);
+
+    // Older points, faded by how far they are from now and from this altitude
+    for (final p in history) {
+      canvas.drawCircle(Offset(p.x, p.y) * maxSize / maxValue + center, 2.5,
+          Paint()..color = Colors.red.withValues(alpha: p.opacity.clamp(0.0, 1.0)));
+    }
 
     // Paint Wind fit
     final cCenter = circleCenter * maxSize / maxValue + center;
