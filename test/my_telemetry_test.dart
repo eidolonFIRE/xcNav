@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xcnav/models/vario_smoother.dart';
 import 'package:xcnav/providers/my_telemetry.dart';
 import 'package:xcnav/settings_service.dart';
 
@@ -96,38 +97,49 @@ void main() {
     expect(telemetry.listenIMU, isNull);
   });
 
-  test("external vario is used without smoothing", () {
-    final telemetry = MyTelemetry();
-    settingsMgr.forceGpsAltitude.value = false;
-    addTearDown(() => settingsMgr.forceGpsAltitude.value = true);
-
-    telemetry.handleExternalBaro(1013.25, vario: 1.5);
-    expect(telemetry.varioSmooth.value, 1.5);
-    expect(telemetry.externalBaroActive, true);
-    telemetry.handleExternalBaro(1013.20, vario: -0.4);
-    expect(telemetry.varioSmooth.value, -0.4);
-  });
-
-  test("elevation view's vario is averaged, the rest isn't", () {
+  test("external vario is used in place of pressure", () {
     final start = DateTime(2026, 11, 7, 10);
     final telemetry = MyTelemetry();
     settingsMgr.forceGpsAltitude.value = false;
     addTearDown(() => settingsMgr.forceGpsAltitude.value = true);
-    settingsMgr.varioAverageSeconds.value = 5;
+    settingsMgr.varioSmoothing.value = VarioSmoothing.fast;
+    addTearDown(() => settingsMgr.varioSmoothing.value = VarioSmoothing.medium);
+
+    void at(int ms, double vario) => withClock(Clock.fixed(start.add(Duration(milliseconds: ms))),
+        () => telemetry.handleExternalBaro(1013.25, vario: vario));
+
+    at(0, 1.5);
+    withClock(Clock.fixed(start), () => expect(telemetry.externalBaroActive, true));
+    at(500, 1.5);
+    expect(telemetry.varioSmooth.value, 1.5);
+    at(2000, -0.4);
+    expect(telemetry.varioSmooth.value, -0.4);
+  });
+
+  test("vario is smoothed over the chosen window, whatever the sample rate", () {
+    final start = DateTime(2026, 11, 7, 10);
+    final telemetry = MyTelemetry();
+    settingsMgr.forceGpsAltitude.value = false;
+    addTearDown(() => settingsMgr.forceGpsAltitude.value = true);
+    settingsMgr.varioSmoothing.value = VarioSmoothing.medium;
 
     void at(int ms, double vario) => withClock(Clock.fixed(start.add(Duration(milliseconds: ms))),
         () => telemetry.handleExternalBaro(1013.25, vario: vario));
 
     at(0, 0);
-    // 10 hz: 4 s of 0 m/s then 1 s of 2 m/s
-    for (int t = 100; t <= 4000; t += 100) {
+    // 10 hz: 3 s of 0 m/s then 1 s of 4 m/s, over the 4 s window
+    for (int t = 100; t <= 3000; t += 100) {
       at(t, 0);
     }
-    for (int t = 4100; t <= 5000; t += 100) {
-      at(t, 2);
+    for (int t = 3100; t <= 4000; t += 100) {
+      at(t, 4);
     }
-    expect(telemetry.varioAverage.value, closeTo(0.4, 1e-9));
-    expect(telemetry.varioSmooth.value, 2);
+    expect(telemetry.varioSmooth.value, closeTo(1.0, 1e-9));
+
+    settingsMgr.varioSmoothing.value = VarioSmoothing.fast;
+    addTearDown(() => settingsMgr.varioSmoothing.value = VarioSmoothing.medium);
+    at(4100, 4);
+    expect(telemetry.varioSmooth.value, closeTo(4.0, 1e-9));
   });
 
   test("speed and heading aren't derived across a GPS source switch", () {

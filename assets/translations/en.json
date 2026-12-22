@@ -133,7 +133,7 @@
             "glide_range_inner_color": "Inner Color",
             "primary_altimeter": "Primary Altimeter",
             "altimeter_vsi_thresh": "Altimeter Arrow Threshold (m/s)",
-            "vario_average_seconds": "Vario Averaging (s)",
+            "vario_smoothing": "Vario Smoothing",
             "right_hand_ui": "Right-handed UI",
             "always_show_pilot_names": "Always Show Pilot Names",
             "hide_wind_observations": "Hide Wind Observations",
@@ -337,6 +337,11 @@
         "off_hint": "Hide the glide range",
         "auto_hint": "Show while gliding between 1:1 and 12:1",
         "always_hint": "Always show. Uses the default glide ratio when not gliding."
+    },
+    "vario_smoothing": {
+        "fast": "Fast Response",
+        "medium": "Medium",
+        "slow": "Slow Response"
     },
     "Private": "Private",
     "No radio frequencies listed": "No radio frequencies listed",

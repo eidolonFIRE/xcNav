@@ -1,5 +1,18 @@
 import 'dart:collection';
 
+/// How much the vario is smoothed. Slower is steadier but reacts later.
+enum VarioSmoothing {
+  fast,
+  medium,
+  slow;
+
+  Duration get window => switch (this) {
+        VarioSmoothing.fast => const Duration(seconds: 1),
+        VarioSmoothing.medium => const Duration(seconds: 4),
+        VarioSmoothing.slow => const Duration(seconds: 12),
+      };
+}
+
 class _VarioSample {
   /// Milliseconds since epoch at the end of the sample
   final int time;
@@ -15,10 +28,9 @@ class _VarioSample {
 
 /// Climb rate averaged over the last [window], weighted by the time each sample covers.
 ///
-/// The old 0.8 / 0.2 smoothing per reading was too jumpy to read a climb rate from (about 1 s on the phone
-/// barometer). Averaging over a fixed time also behaves the same whatever rate the samples come in at
-/// (phone baro ~5 hz, external vario 10 hz, GPS every few seconds).
-class VarioAverage {
+/// Averaging over a fixed time behaves the same whatever rate the samples come in at (phone baro ~5 hz, external
+/// vario 10 hz, GPS every few seconds), unlike smoothing a fixed fraction per reading.
+class VarioSmoother {
   Duration window;
 
   final Queue<_VarioSample> _samples = Queue();
@@ -26,7 +38,7 @@ class VarioAverage {
   int _weight = 0;
   int? _lastTime;
 
-  VarioAverage({this.window = const Duration(seconds: 5)});
+  VarioSmoother({this.window = const Duration(seconds: 4)});
 
   /// m/s. Zero before the first sample.
   double get value => _weight > 0 ? _sum / _weight : 0;

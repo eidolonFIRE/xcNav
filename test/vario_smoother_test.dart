@@ -1,17 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:xcnav/models/vario_average.dart';
+import 'package:xcnav/models/vario_smoother.dart';
 
 void main() {
-  group("VarioAverage", () {
+  group("VarioSmoother", () {
     test("zero before samples, first sample only sets the time", () {
-      final avg = VarioAverage();
+      final avg = VarioSmoother();
       expect(avg.value, 0);
       expect(avg.add(1000, 3), 0);
       expect(avg.add(1200, 2), 2);
     });
 
     test("averages over the window, not per reading", () {
-      final avg = VarioAverage(window: const Duration(seconds: 5));
+      final avg = VarioSmoother(window: const Duration(seconds: 5));
       avg.add(0, 0);
       // 4 s of 0, then 1 s of 5 m/s (5 hz)
       for (int t = 200; t <= 4000; t += 200) {
@@ -29,7 +29,7 @@ void main() {
     });
 
     test("weights by time, so sample rate doesn't matter", () {
-      final avg = VarioAverage(window: const Duration(seconds: 5));
+      final avg = VarioSmoother(window: const Duration(seconds: 5));
       avg.add(0, 0);
       avg.add(4000, 1); // one slow sample covering 4 s
       for (int t = 4100; t <= 5000; t += 100) {
@@ -39,7 +39,7 @@ void main() {
     });
 
     test("ignores non-finite and out-of-order samples", () {
-      final avg = VarioAverage();
+      final avg = VarioSmoother();
       avg.add(0, 0);
       avg.add(1000, 2);
       expect(avg.add(2000, double.nan), 2);
@@ -48,7 +48,7 @@ void main() {
     });
 
     test("skipTo doesn't count the step", () {
-      final avg = VarioAverage(window: const Duration(seconds: 5));
+      final avg = VarioSmoother(window: const Duration(seconds: 5));
       avg.add(0, 0);
       avg.add(1000, 1);
       avg.skipTo(1100);
@@ -57,7 +57,7 @@ void main() {
     });
 
     test("a long gap counts as at most one window", () {
-      final avg = VarioAverage(window: const Duration(seconds: 5));
+      final avg = VarioSmoother(window: const Duration(seconds: 5));
       avg.add(0, 0);
       avg.add(1000, 1);
       avg.add(60000, 4);
@@ -65,7 +65,7 @@ void main() {
     });
 
     test("shorter window drops older samples", () {
-      final avg = VarioAverage(window: const Duration(seconds: 15));
+      final avg = VarioSmoother(window: const Duration(seconds: 15));
       avg.add(0, 0);
       for (int t = 1000; t <= 10000; t += 1000) {
         avg.add(t, 0);
@@ -75,5 +75,10 @@ void main() {
       avg.add(12000, 3);
       expect(avg.value, closeTo(3, 1e-9));
     });
+  });
+
+  test("smoothing choices get steadier from fast to slow", () {
+    expect(VarioSmoothing.fast.window, lessThan(VarioSmoothing.medium.window));
+    expect(VarioSmoothing.medium.window, lessThan(VarioSmoothing.slow.window));
   });
 }
