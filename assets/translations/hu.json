@@ -134,7 +134,6 @@
             "primary_altimeter": "Elsődleges magasságmérő",
             "altimeter_vsi_thresh": "Magasságmérő nyíl küszöbértéke (m/s)",
             "vario_smoothing": "Variométer simítás",
-            "waypoint_tap_radius": "Útvonalpont érintési sugara (mm)",
             "right_hand_ui": "Jobbkezes felhasználói felület",
             "always_show_pilot_names": "Pilótanevek mindig látszanak",
             "hide_wind_observations": "Szélmegfigyelések elrejtése",

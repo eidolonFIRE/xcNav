@@ -276,8 +276,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
       // A near miss on a waypoint picks it before the airspace under it (gloves)
       final nearWp = hideWaypoints
           ? null
-          : waypointNearMapTap(plan.waypoints.values.where((e) => e.id != editingWp), latlng, mapController.camera,
-              radiusMm: settingsMgr.waypointTapRadius.value);
+          : waypointNearMapTap(plan.waypoints.values.where((e) => e.id != editingWp), latlng, mapController.camera);
       if (nearWp != null) {
         plan.selectedWp = nearWp;
         return;

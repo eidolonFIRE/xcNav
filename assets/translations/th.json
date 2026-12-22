@@ -134,7 +134,6 @@
             "primary_altimeter": "เครื่องวัดความสูงหลัก",
             "altimeter_vsi_thresh": "เกณฑ์ลูกศรเครื่องวัดความสูง (m/s)",
             "vario_smoothing": "การปรับวาริโอให้นุ่มนวล",
-            "waypoint_tap_radius": "ระยะแตะจุดอ้างอิง (มม.)",
             "right_hand_ui": "หน้าจอสำหรับคนถนัดขวา",
             "always_show_pilot_names": "แสดงชื่อนักบินเสมอ",
             "hide_wind_observations": "ซ่อนข้อมูลลมที่สังเกตได้",

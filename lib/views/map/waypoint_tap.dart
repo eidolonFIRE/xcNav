@@ -38,8 +38,12 @@ String? waypointNearTap(Iterable<Waypoint> waypoints, Offset tap, Offset Functio
   return best;
 }
 
+/// How close a tap must be to a waypoint pin to pick it, in millimeters of screen.
+const double waypointTapRadiusMm = 8.0;
+
 /// [waypointNearTap] on the map, with the radius from [radiusMm] millimeters.
-String? waypointNearMapTap(Iterable<Waypoint> waypoints, LatLng tap, MapCamera camera, {required double radiusMm}) =>
+String? waypointNearMapTap(Iterable<Waypoint> waypoints, LatLng tap, MapCamera camera,
+        {double radiusMm = waypointTapRadiusMm}) =>
     radiusMm <= 0
         ? null
         : waypointNearTap(waypoints, camera.latLngToScreenOffset(tap), camera.latLngToScreenOffset,
