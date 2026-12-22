@@ -249,16 +249,21 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
   }
 
   /// WORKAROUND - calculate relative offset ourselves
-  LatLng? tapToLatLng(TapPosition tapPosition) {
+  Offset? tapToOffset(TapPosition tapPosition) {
     final widgetBox = mapKey.currentContext?.findRenderObject() as RenderBox?;
     if (widgetBox != null) {
-      final relativeTapPos = tapPosition.global - widgetBox.localToGlobal(Offset.zero);
-      return mapController.camera.offsetToCrs(relativeTapPos);
+      return tapPosition.global - widgetBox.localToGlobal(Offset.zero);
     }
     return null;
   }
 
-  void onMapTap(BuildContext context, LatLng latlng) {
+  LatLng? tapToLatLng(TapPosition tapPosition) {
+    final offset = tapToOffset(tapPosition);
+    return offset == null ? null : mapController.camera.offsetToCrs(offset);
+  }
+
+  /// [tapOffset] is the tap's offset within the map widget.
+  void onMapTap(BuildContext context, LatLng latlng, Offset tapOffset) {
     debugPrint("onMapTap: $latlng");
     final plan = Provider.of<ActivePlan>(context, listen: false);
     if (editingWp != null && plan.waypoints.containsKey(editingWp) && plan.waypoints[editingWp]!.latlng.length == 1) {
@@ -273,10 +278,11 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
       // Add point to measurement
       measurementEditor.add(measurementPoints, latlng);
     } else {
-      // A near miss on a waypoint picks it before the airspace under it (gloves)
-      final nearWp = hideWaypoints
+      // A near miss on a waypoint picks it before the airspace under it (gloves).
+      // Not while editing a waypoint: a tap on the map then just ends the edit.
+      final nearWp = hideWaypoints || focusMode == FocusMode.editWaypoint
           ? null
-          : waypointNearMapTap(plan.waypoints.values.where((e) => e.id != editingWp), latlng, mapController.camera);
+          : waypointNearMapTap(plan.waypoints.values, tapOffset, mapController.camera);
       if (nearWp != null) {
         plan.selectedWp = nearWp;
         return;
@@ -469,8 +475,8 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
           .where((e) => e.latlng.length == 1 && e.id != editingWp)
           .map((e) => Marker(
               point: e.latlng[0],
-              height: 60 * 0.8,
-              width: 40 * 0.8,
+              height: waypointPinHeight,
+              width: waypointPinWidth,
               rotate: true,
               alignment: Alignment.topCenter,
               child: GestureDetector(
@@ -487,7 +493,7 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
                     setFocusMode(FocusMode.editWaypoint);
                   }
                 },
-                child: WaypointMarker(e, 60 * 0.8),
+                child: WaypointMarker(e, waypointPinHeight),
               )))
           .toList(),
     );
@@ -564,8 +570,8 @@ class ViewMapState extends State<ViewMap> with AutomaticKeepAliveClientMixin<Vie
         initialZoom: 12.0,
         minZoom: 2,
         onTap: (tapPosition, point) {
-          final latlng = tapToLatLng(tapPosition);
-          if (latlng != null) onMapTap(context, latlng);
+          final offset = tapToOffset(tapPosition);
+          if (offset != null) onMapTap(context, mapController.camera.offsetToCrs(offset), offset);
         },
         onLongPress: (tapPosition, point) {
           final latlng = tapToLatLng(tapPosition);

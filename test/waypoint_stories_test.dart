@@ -24,6 +24,7 @@ import 'package:xcnav/providers/plans.dart';
 import 'package:xcnav/providers/profile.dart';
 import 'package:xcnav/providers/wind.dart';
 import 'package:xcnav/settings_service.dart';
+import 'package:xcnav/views/map/waypoint_tap.dart';
 import 'package:xcnav/views/view_map.dart';
 import 'package:xcnav/views/view_waypoints.dart';
 import 'package:xcnav/widgets/waypoint_card.dart';
@@ -152,6 +153,58 @@ void main() {
       expect(activePlan.waypoints.length, 0);
     },
   );
+
+  patrolWidgetTest('A near miss picks a waypoint, but not while editing it', ($) async {
+    SharedPreferences.setMockInitialValues({
+      "profile.name": "Mr Test",
+      "profile.id": "1234",
+      "profile.secretID": "1234abcd",
+    });
+
+    // --- Setup stubs and initial configs
+    GeolocatorPlatform.instance = MockGeolocatorPlatform();
+    perm_handler_plat.PermissionHandlerPlatform.instance = MockPermissionHandlerPlatform();
+    when(GeolocatorPlatform.instance.getServiceStatusStream()).thenAnswer((_) => Stream.value(ServiceStatus.enabled));
+    when(GeolocatorPlatform.instance.getPositionStream(
+        locationSettings: const LocationSettings(
+      accuracy: LocationAccuracy.best,
+      timeLimit: null,
+    ))).thenAnswer((_) => Stream.value(mockPosition));
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]);
+    final activePlan = ActivePlan();
+    final plans = MockPlans();
+
+    // --- Build App
+    await mockNetworkImages(() async => $.pumpWidget(makeApp(activePlan, plans)));
+    await $.waitUntilExists($(Scaffold));
+    await $.pump(const Duration(seconds: 2));
+
+    // --- Make a waypoint
+    const point = Offset(300, 400);
+    await $(ViewMap).tester.tester.longPressAt(point);
+    await $.waitUntilVisible($(Dialog));
+    await $("Waypoint").tap(settlePolicy: SettlePolicy.noSettle);
+    await $.waitUntilExists($(#editWaypointName));
+    await $(#editWaypointName).enterText("near miss", settlePolicy: SettlePolicy.noSettle);
+    await $("Add").tap(settlePolicy: SettlePolicy.noSettle);
+    await $.pump(const Duration(seconds: 1));
+    final id = activePlan.waypoints.keys.single;
+    activePlan.selectedWp = null;
+
+    // --- A tap just beside the pin picks it
+    final nearMiss = point + const Offset(waypointPinWidth / 2 + 20, -10);
+    await $.tester.tapAt(nearMiss);
+    await $.pump(const Duration(seconds: 1));
+    expect(activePlan.selectedWp, id);
+
+    // --- While editing, the same tap only ends the edit
+    activePlan.selectedWp = null;
+    await $.tester.longPressAt(point - const Offset(0, waypointPinHeight / 2));
+    await $.pump(const Duration(seconds: 1));
+    await $.tester.tapAt(nearMiss);
+    await $.pump(const Duration(seconds: 1));
+    expect(activePlan.selectedWp, isNull);
+  });
 
   patrolWidgetTest('Save waypoint to library', ($) async {
     SharedPreferences.setMockInitialValues({
